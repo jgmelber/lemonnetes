@@ -149,6 +149,7 @@ impl Request {
                 &settings.namespace,
                 &self.user,
                 self.label.clone(),
+                control::crd::Class::default(),
                 self.expires,
                 true,
             )
@@ -244,6 +245,7 @@ impl Request {
                         held.secret,
                         &self.user,
                         self.label.clone(),
+                        control::crd::Class::default(),
                         self.expires,
                     )
                     .await?

@@ -510,6 +510,7 @@ impl Control {
         self.holder(key).map(|holder| KeyHolder {
             user: holder.user.uid().unwrap_or_default(),
             label: holder.label,
+            class: holder.session.spec.class,
         })
     }
 

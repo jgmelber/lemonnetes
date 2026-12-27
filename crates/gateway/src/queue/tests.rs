@@ -1,0 +1,174 @@
+use super::*;
+use Class::{Agent, Background, Completion, Interactive};
+
+const AGING: Duration = Duration::from_secs(30);
+
+fn queue(slots: usize, kept: usize, waiting: usize) -> Queue {
+    Queue::new(Limits {
+        slots,
+        kept,
+        waiting,
+        aging: AGING,
+    })
+}
+
+fn on(engines: &[&str]) -> Vec<String> {
+    engines.iter().map(|e| (*e).to_owned()).collect()
+}
+
+fn join(queue: &Queue, class: Class, engines: &[&str]) -> Ticket {
+    queue.join(class, on(engines), None).unwrap()
+}
+
+/// Frees `slot`, and returns which of `waiting` got it.
+fn next(slot: Slot, waiting: &mut [Ticket]) -> (usize, Slot) {
+    drop(slot);
+    let mut got = waiting
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, t.try_slot()?)));
+    let first = got.next().expect("a waiting request gets the slot");
+    assert!(got.next().is_none(), "one slot goes to one request");
+    first
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_of_one_class_are_served_in_the_order_they_came() {
+    let queue = queue(1, 1, 8);
+    let mut slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut waiting: Vec<_> = (0..4).map(|_| join(&queue, Interactive, &["a"])).collect();
+    for expected in 0..4 {
+        let (i, granted) = next(slot, &mut waiting);
+        assert_eq!(i, expected);
+        slot = granted;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_better_class_is_served_first_however_late_it_came() {
+    let queue = queue(1, 0, 8);
+    let mut slot = join(&queue, Agent, &["a"]).try_slot().unwrap();
+    let mut waiting: Vec<_> = [Background, Agent, Completion, Interactive]
+        .map(|class| join(&queue, class, &["a"]))
+        .into();
+    for expected in [3, 2, 1, 0] {
+        let (i, granted) = next(slot, &mut waiting);
+        assert_eq!(i, expected);
+        slot = granted;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_request_rises_one_class_each_aging_so_it_never_starves() {
+    let queue = queue(1, 0, 8);
+    let slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut waiting = vec![join(&queue, Background, &["a"])];
+    tokio::time::advance(AGING * 2).await;
+    waiting.push(join(&queue, Interactive, &["a"]));
+    let (i, slot) = next(slot, &mut waiting);
+    assert_eq!(i, 1, "after 2 agings it's still behind a person");
+    waiting.push(join(&queue, Interactive, &["a"]));
+    tokio::time::advance(AGING).await;
+    let (i, _slot) = next(slot, &mut waiting);
+    assert_eq!(i, 0, "after 3 it goes ahead of a person who came later");
+}
+
+#[tokio::test(start_paused = true)]
+async fn agents_leave_the_kept_slot_to_people_even_once_aged() {
+    let queue = queue(2, 1, 8);
+    let _agent = join(&queue, Agent, &["a"]).try_slot().unwrap();
+    let mut second = join(&queue, Agent, &["a"]);
+    assert!(second.try_slot().is_none());
+    tokio::time::advance(AGING * 10).await;
+    let person = join(&queue, Interactive, &["a"]).try_slot();
+    assert!(person.is_some(), "a person takes the kept slot at once");
+    drop(person);
+    assert!(second.try_slot().is_none(), "aging doesn't unlock it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_with_no_slot_to_spare_keeps_none() {
+    let queue = queue(1, 1, 8);
+    assert!(join(&queue, Agent, &["a"]).try_slot().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_request_takes_the_first_slot_that_frees_on_any_of_its_engines() {
+    let queue = queue(1, 0, 8);
+    let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let c = join(&queue, Interactive, &["c"]).try_slot().unwrap();
+    let mut waiting = join(&queue, Interactive, &["a", "b"]);
+    assert_eq!(waiting.home(), "a");
+    drop(c);
+    assert!(waiting.try_slot().is_none(), "c isn't one of its engines");
+    drop(b);
+    assert_eq!(waiting.try_slot().unwrap().engine(), "b");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_class_is_refused_while_another_still_waits() {
+    let queue = queue(1, 0, 2);
+    let _slot = join(&queue, Agent, &["a"]).try_slot().unwrap();
+    let _agents = [join(&queue, Agent, &["a"]), join(&queue, Agent, &["a"])];
+    assert!(queue.join(Agent, on(&["a"]), None).is_none());
+    assert!(queue.join(Interactive, on(&["a"]), None).is_some());
+    let spilled = join(&queue, Agent, &["a", "b"]);
+    assert_eq!(spilled.home(), "b", "another engine still has a slot");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_leaves_gives_back_its_place_and_a_slot_it_never_took() {
+    let queue = queue(1, 0, 1);
+    let slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    drop(join(&queue, Interactive, &["a"]));
+    let granted = join(&queue, Interactive, &["a"]);
+    drop(slot);
+    assert_eq!(queue.loads()["a"], (1, 0), "granted, though not yet taken");
+    drop(granted);
+    assert!(queue.loads().is_empty());
+    assert!(join(&queue, Interactive, &["a"]).try_slot().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_joins_again_keeps_its_turn() {
+    let queue = queue(1, 0, 8);
+    let slot = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let gone = join(&queue, Interactive, &["b"]);
+    let turn = gone.turn();
+    let mut waiting = vec![join(&queue, Interactive, &["b"])];
+    drop(gone);
+    waiting.push(
+        queue
+            .join(Interactive, on(&["b"]), Some(turn))
+            .expect("it joins again"),
+    );
+    assert_eq!(next(slot, &mut waiting).0, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_request_takes_an_engine_that_became_ready_and_not_one_that_went() {
+    let queue = queue(1, 0, 8);
+    let a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let _b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let mut waiting = join(&queue, Interactive, &["b", "a"]);
+    waiting.serve(&["b"]);
+    drop(a);
+    assert!(waiting.try_slot().is_none(), "a went");
+    waiting.serve(&["b", "c"]);
+    assert_eq!(waiting.try_slot().unwrap().engine(), "c");
+}
+
+#[tokio::test(start_paused = true)]
+async fn room_counts_the_slots_and_places_a_class_may_take() {
+    let queue = queue(2, 1, 4);
+    let _slot = join(&queue, Agent, &["a"]).try_slot().unwrap();
+    let _waiting = join(&queue, Agent, &["a"]);
+    assert_eq!(queue.loads(), BTreeMap::from([("a".to_owned(), (1, 1))]));
+    let room = |class| queue.room(["a", "b"].into_iter(), class);
+    assert_eq!(room(Agent), HashMap::from([("a", (0, 3)), ("b", (1, 5))]));
+    assert_eq!(
+        room(Interactive),
+        HashMap::from([("a", (1, 5)), ("b", (2, 6))])
+    );
+}

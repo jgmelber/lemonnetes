@@ -9,10 +9,11 @@ use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use tokio::time::Instant;
 
-use crate::admit::Dispatched;
+use crate::admit::{Caller, Dispatched};
 use crate::budget::{MAX_BODY, Received, holding};
 use crate::fields::{self, Route};
 use crate::refusal::Refusal;
+use crate::routes::CLASS;
 use crate::stream::{End, Ended, Passed, pumped};
 use crate::{Body, BoxError, Gateway, MAX_ANSWER};
 
@@ -66,14 +67,12 @@ impl Drop for Opened {
 
 impl Gateway {
     /// A refusal it returns is counted by `handle`.
-    #[expect(clippy::too_many_arguments, reason = "each is the request's own")]
     pub(crate) async fn forward<B>(
         &self,
         route: Route,
         key: KeyHash,
         trace_id: TraceId,
-        user: &str,
-        tags: &str,
+        caller: Caller<'_>,
         arrived: Instant,
         request: Request<B>,
     ) -> Result<Response<Body>, Refusal>
@@ -86,7 +85,7 @@ impl Gateway {
             content_type,
             mut budget,
             body,
-        } = self.read(user, request, MAX_BODY).await?;
+        } = self.read(caller.user, request, MAX_BODY).await?;
         let thinks = matches!(route, Route::ChatCompletions | Route::Responses);
         // A form moves in, so only its parts stay held, and its body is built once its engine is
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
@@ -137,10 +136,9 @@ impl Gateway {
         let Dispatched {
             guard,
             engine,
-            place: admitted,
-            slot: running,
+            slot,
         } = self
-            .dispatched(&key, &model, tags, held, &mut opened, guard)
+            .dispatched(&key, &model, &caller, held, &mut opened, guard)
             .await?;
         self.remember(opened.session, engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);
@@ -238,8 +236,7 @@ impl Gateway {
         // goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
-            let tags = tags.to_owned();
-            let held = (admitted, running);
+            let tags = caller.tags.to_owned();
             let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
@@ -282,11 +279,11 @@ impl Gateway {
                     Ok(())
                 });
                 let body = Passed::new(incoming, silence, None, Some(end)).events(requested, pings);
-                Response::new(pumped(body, held))
+                Response::new(pumped(body, slot))
             } else {
                 let end: End = Box::new(move |ended| end(ended).map_err(BoxError::from));
                 let body = Passed::new(incoming, self.config.idle_timeout, None, Some(end));
-                Response::new(pumped(body, held))
+                Response::new(pumped(body, slot))
             }
         } else {
             let answer = Limited::new(
@@ -311,14 +308,14 @@ impl Gateway {
                     ));
                 }
             };
-            drop((admitted, running));
+            drop(slot);
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
                 guard.complete(Answer::Held)?;
             }
             let outcome = if succeeded { "ok" } else { "engine_error" };
             self.metrics
-                .request(route.as_str(), tags, outcome, parts.status);
+                .request(route.as_str(), caller.tags, outcome, parts.status);
             self.metrics
                 .duration(route.as_str(), arrived.elapsed(), trace_id);
             Response::new(Full::new(answer).map_err(|never| match never {}).boxed())
@@ -329,6 +326,8 @@ impl Gateway {
                 out.headers_mut().insert(name, value.clone());
             }
         }
+        let served = HeaderValue::from_static(caller.class.as_str());
+        out.headers_mut().insert(CLASS, served);
         Ok(out)
     }
 }

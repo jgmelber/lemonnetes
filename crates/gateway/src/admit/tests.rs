@@ -8,14 +8,13 @@ use bytes::Bytes;
 use control::crd::{ModelDeployment, Sampling, Thinking};
 use control::{KeyHash, Name};
 use http::header::RETRY_AFTER;
-use http::{Request, Response, StatusCode};
+use http::{HeaderValue, Request, Response, StatusCode};
 use http_body::Frame;
 use http_body_util::{BodyExt, StreamBody};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use kube::runtime::watcher;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -23,6 +22,7 @@ use crate::budget::{USER_READS, USER_SHARE, WAITING_SHARE};
 use crate::fields::{self, Route};
 use crate::forward::{NAME_ROOM, THINKING_ROOM};
 use crate::harness::*;
+use crate::routes::CLASS;
 use crate::{Body, BoxError, Config};
 
 use super::*;
@@ -128,7 +128,10 @@ async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_an
         .open_request(&KeyHash::of(KEY), TraceId::random(), None);
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
-    let chosen = |session: &str| gateway.choose(session, &candidates).unwrap().deployment;
+    let chosen = |session: &str| {
+        let chosen = gateway.choose(session, Class::default(), &candidates);
+        chosen.unwrap().deployment
+    };
     assert_eq!(chosen("uid-new"), ENGINES[0], "both idle: the first");
     let (on, first, first_sent) = taken(&gateway, &engines, KEY).await;
     assert_eq!(on, 0, "with both idle, the first engine by name");
@@ -162,61 +165,122 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
         .open_request(&KeyHash::of(KEY), TraceId::random(), None);
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
-    let rooms = |rooms: [(usize, usize); 2]| {
-        for (engine, (places, slots)) in ENGINES.into_iter().zip(rooms) {
-            let room = (
-                Arc::new(Semaphore::new(places)),
-                Arc::new(Semaphore::new(slots)),
-            );
-            gateway.engines.lock().insert(engine.to_owned(), room);
-        }
+    // Each engine with that many requests, running or waiting, until they're dropped.
+    let load = |requests: [usize; 2]| -> Vec<Ticket> {
+        let joined = ENGINES.into_iter().zip(requests).flat_map(|(on, n)| {
+            let queue = &gateway.queue;
+            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None))
+        });
+        joined.map(Option::unwrap).collect()
     };
+    let choose = |session: &str| gateway.choose(session, Class::default(), &candidates);
     let (stuck, new) = ("uid-session", "uid-new");
-    let idle = (PARALLEL + ENGINE_WAITING, PARALLEL);
+    let full = PARALLEL + ENGINE_WAITING;
     gateway.remember(stuck.to_owned(), ENGINES[1].to_owned());
-    // Each engine's free places and slots, the engine chosen, and why.
-    for (session, room, chosen, why) in [
-        (stuck, [idle, (2, 1)], 1, "its cache over free slots"),
-        (stuck, [idle, (1, 0)], 0, "a free slot over its cache"),
-        (stuck, [(2, 0), (1, 0)], 1, "none free: its cache"),
-        (stuck, [(2, 0), (0, 0)], 0, "it admits no more"),
-        (stuck, [(0, 0), (0, 0)], 0, "all full: one, to refuse"),
-        (new, [(2, 0), idle], 1, "free slots over fewer sessions"),
-        (new, [(0, PARALLEL), (1, 0)], 0, "free slots, no place"),
+    // Each engine's requests, the engine chosen, and why.
+    for (session, requests, chosen, why) in [
+        (stuck, [0, PARALLEL - 1], 1, "its cache over free slots"),
+        (stuck, [0, PARALLEL], 0, "a free slot over its cache"),
+        (stuck, [PARALLEL, PARALLEL], 1, "none free: its cache"),
+        (stuck, [PARALLEL, full], 0, "it admits no more"),
+        (stuck, [full, full], 0, "all full: one, to refuse"),
+        (new, [PARALLEL, 0], 1, "free slots over fewer sessions"),
     ] {
-        rooms(room);
-        let on = gateway.choose(session, &candidates).unwrap().deployment;
-        assert_eq!(on, ENGINES[chosen], "{why}");
+        let _loaded = load(requests);
+        assert_eq!(
+            choose(session).unwrap().deployment,
+            ENGINES[chosen],
+            "{why}"
+        );
     }
-    let Placed::Admitted {
-        candidate,
-        place: _held,
-        ..
-    } = gateway.admit(new, &candidates)
-    else {
-        panic!("no engine admitted the request");
-    };
-    assert_eq!(candidate.deployment, ENGINES[1], "admission moves on");
-    assert!(matches!(gateway.admit(new, &candidates), Placed::Busy));
-    assert!(matches!(gateway.admit(new, &[]), Placed::Nowhere));
 
-    rooms([(1, 1), (1, 1)]);
-    let mut places = Vec::new();
+    let _loaded = load([full - 1, full - 1]);
+    let admit = |session: &str, candidates: &[Candidate]| {
+        gateway.admit(session, Class::default(), candidates, None)
+    };
+    let mut tickets = Vec::new();
     let on: Vec<String> = (0..3)
-        .map(
-            |i| match gateway.admit(&format!("session-{i}"), &candidates) {
-                Placed::Admitted {
-                    candidate, place, ..
-                } => {
-                    places.push(place);
-                    candidate.deployment
-                }
-                Placed::Busy => "busy".to_owned(),
-                Placed::Nowhere => panic!("the request has candidates"),
-            },
-        )
+        .map(|i| match admit(&format!("session-{i}"), &candidates) {
+            Placed::Admitted(ticket) => {
+                tickets.push(ticket);
+                tickets[i].home().to_owned()
+            }
+            Placed::Busy => "busy".to_owned(),
+            Placed::Nowhere => panic!("the request has candidates"),
+        })
         .collect();
     assert_eq!(on, [ENGINES[0], ENGINES[1], "busy"], "one on each, no more");
+    assert!(matches!(admit(new, &[]), Placed::Nowhere));
+}
+
+#[tokio::test]
+async fn people_take_the_kept_slot_and_the_next_ones_before_agents_that_came_first() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 2,
+        ..config()
+    });
+    let send = |class: &'static str| {
+        let mut request = post(PATH, KEY, CHAT);
+        let asked = HeaderValue::from_static(class);
+        request.headers_mut().insert(CLASS, asked);
+        tokio::spawn(gateway.clone().handle(request))
+    };
+    let queued = async |requests| {
+        while waiting(&gateway, "engine-finance") < requests {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let served_as = async |call: Call, sent: Sent| {
+        sent.json(ANSWER).await;
+        let answer = tokio::time::timeout(Duration::from_secs(5), call).await;
+        let answer = answer.expect("the engine answered this one").unwrap();
+        answer.unwrap().headers()[CLASS]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let agent = send("agent");
+    let on_agent = engine.take().await;
+    let second_agent = send("agent");
+    queued(1).await;
+    let person = send("interactive");
+    let on_person = engine.take().await;
+    let second_person = send("interactive");
+    queued(2).await;
+    // Both slots are taken, and an agent came before the second person.
+    assert_eq!(served_as(person, on_person).await, "interactive");
+    let on_person = engine.take().await;
+    assert_eq!(served_as(second_person, on_person).await, "interactive");
+    // The free slot left is the one kept for people, so the agent waits for the other.
+    assert_eq!(waiting(&gateway, "engine-finance"), 1);
+    assert_eq!(served_as(agent, on_agent).await, "agent");
+    let on_agent = engine.take().await;
+    assert_eq!(served_as(second_agent, on_agent).await, "agent");
+}
+
+#[tokio::test]
+async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first() {
+    for frees in [0, 1] {
+        let (world, engines) = World::hosts(2);
+        let gateway = world.gateway(Config {
+            engine_parallel: 1,
+            ..config()
+        });
+        let mut busy = [None, None];
+        for _ in 0..2 {
+            let (on, call, sent) = taken(&gateway, &engines, OTHER_KEY).await;
+            busy[on] = Some((call, sent));
+        }
+        let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+        while ENGINES.map(|e| waiting(&gateway, e)).iter().sum::<usize>() < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (call, sent) = busy[frees].take().unwrap();
+        ok(call, sent).await;
+        ok(waits, engines[frees].take().await).await;
+    }
 }
 
 #[test]
@@ -370,15 +434,11 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
             };
             assert_eq!(held(), charge, "{label}: its compact body's allocation");
             assert_eq!(room(), share - charge, "{label}: room in its label's share");
-            let replacement = Arc::new(Semaphore::new(0));
-            if replacement_full {
-                let places = Arc::new(Semaphore::new(1 + ENGINE_WAITING));
-                let room = (places, Arc::clone(&replacement));
-                gateway
-                    .engines
-                    .lock()
-                    .insert("engine-finance-2".to_owned(), room);
-            }
+            let replacement = replacement_full.then(|| {
+                let engines = vec!["engine-finance-2".to_owned()];
+                let ticket = gateway.queue.join(Class::default(), engines, None);
+                ticket.unwrap().try_slot().unwrap()
+            });
             // Meanwhile the model's thinking turns optional, with sampling for each mode.
             let mut model = objects(0).2;
             model.spec.thinking = Some(Thinking::Optional);
@@ -395,7 +455,7 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
                 queued_at(&gateway, "engine-finance-2").await;
                 assert_eq!(held(), charge, "charged once, at the replacement too");
                 assert_eq!(room(), share - charge, "the same room, not taken again");
-                replacement.add_permits(1);
+                drop(replacement);
             }
             if old_ends_first {
                 first.socket.write_all(END).await.unwrap();
@@ -438,7 +498,12 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
         open: true,
     };
     upgrade(&mut world, &engine);
-    let dispatched = gateway.dispatched(&key, &model, "finance", 1, &mut opened, guard);
+    let caller = Caller {
+        user: "",
+        tags: "finance",
+        class: Class::default(),
+    };
+    let dispatched = gateway.dispatched(&key, &model, &caller, 1, &mut opened, guard);
     let dispatched = tokio::time::timeout(Duration::from_secs(5), dispatched)
         .await
         .expect("the request waited on the replaced engine's slot")
@@ -556,9 +621,7 @@ fn a_request_dropped_at_any_await_ends_once_and_gives_back_all_it_held() {
                 let full = roomy / WAITING_SHARE as usize;
                 assert_eq!(share.available_permits(), full, "{polls}");
             }
-            let (admitted, running) = gateway.engines.lock()["engine-finance"].clone();
-            let left = (admitted.available_permits(), running.available_permits());
-            assert_eq!(left, (1 + ENGINE_WAITING, 1), "{polls}");
+            assert!(gateway.queue.loads().is_empty(), "{polls}");
             assert!(gateway.waits.lock()["engine-finance"].waiting.is_empty());
         });
         let lines: Vec<Value> = (log.lines())

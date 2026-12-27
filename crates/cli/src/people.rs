@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::KeyHash;
-use control::crd::{Session, SessionSpec, User, UserSpec};
+use control::crd::{Class, Session, SessionSpec, User, UserSpec};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::Secret;
@@ -139,12 +139,14 @@ pub struct Issued {
     pub expires_at: Timestamp,
 }
 
-/// Issues a key to `user` at `label`; Lemonnetes keeps only its SHA-256.
+/// Issues a key to `user` at `label`, its requests served as `class`; Lemonnetes keeps only its
+/// SHA-256.
 pub async fn create_key(
     client: Client,
     namespace: &str,
     user: &str,
     label: Vec<String>,
+    class: Class,
     expires: SignedDuration,
     dry_run: bool,
 ) -> Result<Issued, String> {
@@ -182,6 +184,7 @@ pub async fn create_key(
         spec: SessionSpec {
             label,
             expires_at: Time(expires_at),
+            class,
         },
     };
     let params = PostParams {
@@ -290,6 +293,7 @@ impl Issuer {
         replacing: Option<Secret>,
         user: &str,
         label: Vec<String>,
+        class: Class,
         expires: SignedDuration,
     ) -> Result<Issued, String> {
         let tags = tags(&label);
@@ -298,6 +302,7 @@ impl Issuer {
             &self.namespace,
             user,
             label,
+            class,
             expires,
             self.dry_run,
         )
@@ -362,7 +367,7 @@ impl Issuer {
         Ok(issued)
     }
 
-    /// Replaces the live key in `target` with a new one for the same User and label, then closes
+    /// Replaces the live key in `target` with a new one for the same User, label, and class, then closes
     /// the old key at once: a Session never changes, so the old key can't be given a grace period.
     pub async fn rotate(&self, target: &KeySecret, expires: SignedDuration) -> Result<(), String> {
         let held = self.held(target).await?;
@@ -377,6 +382,7 @@ impl Issuer {
             Some(found),
             holder(&old),
             old.spec.label.clone(),
+            old.spec.class,
             expires,
         )
         .await?;
