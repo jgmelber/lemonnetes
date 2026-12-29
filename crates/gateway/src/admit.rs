@@ -278,7 +278,11 @@ impl Gateway {
         loop {
             let ready = self.control.ready_now(key, model).unwrap_or_default();
             if !ready.iter().any(|c| c.deployment == ticket.home()) {
-                return Waited::Gone;
+                // Another engine may have given it a slot meanwhile.
+                return ticket
+                    .try_slot()
+                    .filter(|slot| ready.iter().any(|c| c.deployment == slot.engine()))
+                    .map_or(Waited::Gone, Waited::Slot);
             }
             let ready: Vec<&str> = ready.iter().map(|c| c.deployment.as_str()).collect();
             ticket.serve(&ready);

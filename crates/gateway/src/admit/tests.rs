@@ -583,6 +583,37 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
     end(first, streaming).await;
 }
 
+#[tokio::test]
+async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
+    let (mut world, _engines) = World::hosts(2);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let join = |on: &[&str]| {
+        let engines = on.iter().map(|e| (*e).to_owned()).collect();
+        let queue = &gateway.queue;
+        queue.join(Class::default(), engines, None, false).unwrap()
+    };
+    let _first = join(&ENGINES[..1]).try_slot().unwrap();
+    let second = join(&ENGINES[1..]).try_slot().unwrap();
+    let mut ticket = join(&ENGINES);
+    assert_eq!(ticket.home(), ENGINES[0]);
+    drop(second);
+    let gone = watcher::Event::Delete(objects(0).3);
+    world.deployments.apply_watcher_event(&gone);
+    let model = Name::new("Qwen3-0.6B").unwrap();
+    let until = Instant::now() + SLOT_WAIT;
+    let changes = gateway.control.updates();
+    let waited = gateway
+        .slot(&KeyHash::of(KEY), &model, &mut ticket, until, changes)
+        .await;
+    let Waited::Slot(slot) = waited else {
+        panic!("it lost its slot");
+    };
+    assert_eq!(slot.engine(), ENGINES[1]);
+}
+
 #[test]
 fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_never_sent() {
     // Lemonade unlists the engine, as when it restarts, past the hold or the slot wait, or the
