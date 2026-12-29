@@ -27,14 +27,9 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   - **The patch** lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces.
-   - **The ConfigMap** lets the code runner label each sandbox's pod. Without it, each call fails after a minute.
-   - **The label** keeps the controller on the K3s server of [several hosts](several-hosts.md).
-   - **Installed before the chart,** restart the controller again after the chart's install.
+   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
-   Sandboxes need user namespaces: Linux 6.3 or later and containerd 2.0 or later, as for [agents' workspaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
-
-2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`:
+2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`, and install with it:
 
    ```yaml
    tools:
@@ -42,8 +37,6 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
      codeRunner:
        approvedFor: [finance]
    ```
-
-   Install with it:
 
    ```bash
    l8s install --no-k3s --values tools.yaml
@@ -60,8 +53,6 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
      eval "$(l8s env)"
      claude mcp add --transport http -s user l8s "$L8S_MCP_URL" --header 'Authorization: Bearer ${L8S_KEY}'
      ```
-
-     On Windows, in PowerShell:
 
      ```powershell
      $env:L8S_KEY = '<the key>'
