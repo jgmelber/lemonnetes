@@ -227,9 +227,13 @@ async fn people_take_the_kept_slot_and_the_next_ones_before_agents_that_came_fir
         tokio::spawn(gateway.clone().handle(request))
     };
     let queued = async |requests| {
-        while waiting(&gateway, "engine-finance") < requests {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while waiting(&gateway, "engine-finance") < requests {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("fewer than {requests} waited: the kept slot was given away"));
     };
     let served_as = async |call: Call, sent: Sent| {
         sent.json(ANSWER).await;
