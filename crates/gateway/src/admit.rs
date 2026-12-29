@@ -214,8 +214,8 @@ impl Gateway {
             .cloned()
     }
 
-    /// A ticket for a slot of any of `candidates`, preferred in the order `choose` picks them, at
-    /// `turn` if the request had one.
+    /// A ticket for a slot of the session's last engine if `choose` picks it, or else of any of
+    /// `candidates`, preferred in the order it picks them, at `turn` if the request had one.
     fn admit(
         &self,
         session: &str,
@@ -226,6 +226,8 @@ impl Gateway {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
+        let cached = self.sticky.lock().engine(session).cloned();
+        let mut stays = false;
         let mut left = candidates.to_vec();
         let mut engines = Vec::with_capacity(left.len());
         for _ in candidates {
@@ -233,10 +235,15 @@ impl Gateway {
                 break;
             };
             left.retain(|c| c.deployment != next.deployment);
+            stays = engines.is_empty() && Some(&next.deployment) == cached.as_ref();
             engines.push(next.deployment);
+            // Reading its prompt again elsewhere takes longer than most waits for its own engine.
+            if stays {
+                break;
+            }
         }
         self.queue
-            .join(class, engines, turn)
+            .join(class, engines, turn, stays)
             .map_or(Placed::Busy, Placed::Admitted)
     }
 

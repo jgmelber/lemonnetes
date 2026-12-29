@@ -17,7 +17,7 @@ fn on(engines: &[&str]) -> Vec<String> {
 }
 
 fn join(queue: &Queue, class: Class, engines: &[&str]) -> Ticket {
-    queue.join(class, on(engines), None).unwrap()
+    queue.join(class, on(engines), None, false).unwrap()
 }
 
 /// Frees `slot`, and returns which of `waiting` got it.
@@ -111,8 +111,8 @@ async fn a_full_class_is_refused_while_another_still_waits() {
     let queue = queue(1, 0, 2);
     let _slot = join(&queue, Agent, &["a"]).try_slot().unwrap();
     let _agents = [join(&queue, Agent, &["a"]), join(&queue, Agent, &["a"])];
-    assert!(queue.join(Agent, on(&["a"]), None).is_none());
-    assert!(queue.join(Interactive, on(&["a"]), None).is_some());
+    assert!(queue.join(Agent, on(&["a"]), None, false).is_none());
+    assert!(queue.join(Interactive, on(&["a"]), None, false).is_some());
     let spilled = join(&queue, Agent, &["a", "b"]);
     assert_eq!(spilled.home(), "b", "another engine still has a slot");
 }
@@ -140,7 +140,7 @@ async fn a_request_that_joins_again_keeps_its_turn() {
     drop(gone);
     waiting.push(
         queue
-            .join(Interactive, on(&["b"]), Some(turn))
+            .join(Interactive, on(&["b"]), Some(turn), false)
             .expect("it joins again"),
     );
     assert_eq!(next(slot, &mut waiting).0, 1);
@@ -171,4 +171,15 @@ async fn room_counts_the_slots_and_places_a_class_may_take() {
         room(Interactive),
         HashMap::from([("a", (1, 5)), ("b", (2, 6))])
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_stays_on_its_engine_takes_no_other_that_became_ready() {
+    let queue = queue(1, 0, 8);
+    let slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut stays = queue.join(Interactive, on(&["a"]), None, true).unwrap();
+    stays.serve(&["a", "b"]);
+    assert!(stays.try_slot().is_none());
+    drop(slot);
+    assert_eq!(stays.try_slot().unwrap().engine(), "a");
 }

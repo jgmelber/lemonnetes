@@ -169,7 +169,7 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     let load = |requests: [usize; 2]| -> Vec<Ticket> {
         let joined = ENGINES.into_iter().zip(requests).flat_map(|(on, n)| {
             let queue = &gateway.queue;
-            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None))
+            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None, false))
         });
         joined.map(Option::unwrap).collect()
     };
@@ -281,6 +281,38 @@ async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first()
         ok(call, sent).await;
         ok(waits, engines[frees].take().await).await;
     }
+}
+
+#[tokio::test]
+async fn a_waiting_session_keeps_its_cache_engine() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let (home, call, sent) = taken(&gateway, &engines, KEY).await;
+    ok(call, sent).await;
+    let mut busy = [None, None];
+    for _ in 0..2 {
+        let (on, call, sent) = taken(&gateway, &engines, OTHER_KEY).await;
+        busy[on] = Some((call, sent));
+    }
+    let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, ENGINES[home]).await;
+    let (call, sent) = busy[1 - home].take().unwrap();
+    ok(call, sent).await;
+    let moved = tokio::time::timeout(Duration::from_secs(2), engines[1 - home].take()).await;
+    if let Ok(sent) = moved {
+        ok(waits, sent).await;
+        panic!(
+            "the waiting session left its cache engine {} for {}, which freed first",
+            ENGINES[home],
+            ENGINES[1 - home]
+        );
+    }
+    let (call, sent) = busy[home].take().unwrap();
+    ok(call, sent).await;
+    ok(waits, engines[home].take().await).await;
 }
 
 #[test]
@@ -436,7 +468,7 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
             assert_eq!(room(), share - charge, "{label}: room in its label's share");
             let replacement = replacement_full.then(|| {
                 let engines = vec!["engine-finance-2".to_owned()];
-                let ticket = gateway.queue.join(Class::default(), engines, None);
+                let ticket = gateway.queue.join(Class::default(), engines, None, false);
                 ticket.unwrap().try_slot().unwrap()
             });
             // Meanwhile the model's thinking turns optional, with sampling for each mode.

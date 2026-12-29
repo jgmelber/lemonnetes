@@ -54,6 +54,8 @@ struct Waiter {
     home: String,
     /// The engines that may serve it, the preferred first.
     engines: Vec<String>,
+    /// Whether no other engine may, as its prompt is cached on this one.
+    stays: bool,
     grant: oneshot::Sender<Slot>,
 }
 
@@ -166,8 +168,15 @@ impl Queue {
     }
 
     /// Joins the queue for a slot of any of `engines`, the preferred first, at `turn` if the
-    /// request had one already; or `None` when none of them has a slot or a place left.
-    pub fn join(&self, class: Class, engines: Vec<String>, turn: Option<Turn>) -> Option<Ticket> {
+    /// request had one already; or `None` when none of them has a slot or a place left. One that
+    /// `stays` is served by no engine that gets ready later.
+    pub fn join(
+        &self,
+        class: Class,
+        engines: Vec<String>,
+        turn: Option<Turn>,
+        stays: bool,
+    ) -> Option<Ticket> {
         let now = Instant::now();
         let mut state = self.0.lock();
         let home = engines
@@ -192,6 +201,7 @@ impl Queue {
                 turn,
                 home: home.clone(),
                 engines,
+                stays,
                 grant,
             },
         );
@@ -234,12 +244,16 @@ impl Ticket {
         (&mut self.granted).await.ok()
     }
 
-    /// Lets exactly `engines` serve the request, those it had already in the order it had them.
+    /// Lets exactly `engines` serve the request, those it had already in the order it had them,
+    /// unless it stays on its own.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
         let Some(waiter) = state.waiters.get_mut(&self.turn.number) else {
             return;
         };
+        if waiter.stays {
+            return;
+        }
         waiter.engines.retain(|e| engines.contains(&e.as_str()));
         for engine in engines {
             if !waiter.engines.iter().any(|e| e == engine) {
