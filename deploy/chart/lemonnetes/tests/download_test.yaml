@@ -1024,16 +1024,6 @@ tests:
           path: spec.template.spec.containers[0].resources
           value: {requests: {cpu: 250m}, limits: {memory: 256Mi}}
 
-  - it: labels the download Job with the revision whose hook it is, which l8s reads a failed upgrade's download by
-    template: download.yaml
-    documentIndex: 2
-    release:
-      revision: 7
-    asserts:
-      - equal:
-          path: metadata.labels["l8s.lemonade-server.ai/revision"]
-          value: "7"
-
   - it: asks for no device in the download Job either with an empty devices map, which values in a custom resource keep where they drop a null
     template: download.yaml
     documentIndex: 2

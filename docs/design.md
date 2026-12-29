@@ -65,17 +65,16 @@ On the K3s server, `l8s node add` makes a join token for one Node; on the new Li
 
 A host routes its pods', Services', and Docker networks' addresses to them, so a client whose VPN or Wi-Fi address falls in one loses its replies. So `l8s install` and the several-hosts playbook put pods in 198.18.0.0/16 and Services in 198.19.0.0/17, and CI's Docker networks use 198.19.128.0/17: [IANA](https://www.iana.org/assignments/iana-ipv4-special-registry/) reserves 198.18.0.0/15 for benchmarking, so no network hands clients addresses there. Rancher Desktop keeps K3s's defaults, routed only inside WSL2.
 
-K3s can't move a cluster's networks, so `l8s install` refuses, changing nothing, where a K3s server already runs on other networks, or the version would go back or more than one minor on.
+`l8s install` sets K3s up again only where config.json records that it created it; it refuses, changing nothing, any other K3s server, or a version that would go back or more than one minor on. `--no-k3s` installs on another K3s as it is.
 
 ### One CLI over K3s's installer, Helm, and the Kubernetes API
 
-`l8s` runs one host's steps and reimplements nothing it wraps; `--dry-run` prints every step. Settings come from flags, then `L8S_` variables, then `config.json` in the XDG config directory, or `%APPDATA%` on Windows, where `install` records its kubeconfig and context so later commands reach that cluster.
+`l8s` runs one host's steps and reimplements nothing it wraps; `--dry-run` prints every step. Settings come from flags, then `L8S_` variables, then `config.json` in the XDG config directory, or `%LOCALAPPDATA%` on Windows, where `install` records its kubeconfig and context so later commands reach that cluster.
 
 - **`install`,** on Linux, installs K3s, pinned by SHA-256, with WireGuard between hosts and K3s's CIS hardening ([which](security.md#the-clusters-own-hardening)), and gives the chart the GPU's memory from sysfs ([why](#engines-sized-under-the-gpus-memory)). On Windows, it starts Rancher Desktop's Kubernetes with `rdctl`. Then it applies the chart's CRDs, which Helm installs only once, AMD's device plugin through Helm, and the chart. First, it renders the upgrade with Helm's server-side dry run, says what the download fetches, and stops if the models outgrow their volume, or a new volume's free disk on the K3s it installed, or if Lemonade's memory request outgrows every Node its pod may run on. It sets amdgpu's `enforce_isolation` on each GPU that can ([why](#the-back-end-and-gpu-local-memory-cleared)), unless `--no-gpu-isolation`.
 - **`node add`, `node token`, and `join`** join a host, with a token that pins the cluster's CA.
 - **`connect`** sets up an apps' namespace: restricted Pod Security, the gateway's CA, a NetworkPolicy, and a key Secret. Only a public key reaches the internet ([how](security.md#agents-and-apps)).
 - **`models add`** upgrades with a model from the chart's catalog.
-- **`models load` and `unload`** run `lemonade` in Lemonade's pod. `load` refuses the options the chart refuses in a model's arguments ([which](playbooks/models.md#what-lemonade-features-work-and-how-to-set-them)), and any that would replace an engine's slots and cache flags.
 - **`status`** reads each GPU's memory and each engine's slots and load, then names each problem it recognizes with its fix.
 
 ### The hardware
@@ -188,7 +187,7 @@ Clients must still check that the certificate names the address they connect to 
 
 A key is `l8s-` and 32 random bytes in hex. Only its SHA-256 is kept, as the Session's name.
 
-- **Issuing:** `l8s key create` runs with the operator's own Kubernetes credentials. It checks the label against the person's clearance, creates the Session, and prints the key once or writes it into a Secret ([steps](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). An admission policy lets only `l8s:operators` create Sessions, so the API server's audit log names each key's issuer.
+- **Issuing:** `l8s key create` runs with the operator's own Kubernetes credentials. It checks the label against the person's clearance, creates the Session, and saves the key for the operator's `l8s env`, prints it once, or writes it into a Secret ([steps](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). An admission policy lets only `l8s:operators` create Sessions, so the API server's audit log names each key's issuer.
 - **Lifetimes** are capped at `sessions.maxLifetimeDays`, 30 by default.
 - **At every request,** control checks the clearance again, and each Session's owner by UID, since a deleted User's Sessions are deleted later.
 - **Rotating:** `l8s key rotate` writes a Secret a new key, then closes the old one. A Session never changes, so there's no grace period: pods holding the old key get 401 until they restart.
