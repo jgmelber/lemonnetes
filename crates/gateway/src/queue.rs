@@ -30,14 +30,23 @@ pub struct Limits {
 
 impl Limits {
     /// The slots a request of `class` may take while `running` are taken.
-    fn free(&self, running: usize, class: Class) -> usize {
-        let kept = if waited_for(class) || self.slots <= self.kept {
-            0
-        } else {
-            self.kept
-        };
-        (self.slots - kept).saturating_sub(running)
+    fn free(&self, running: Running, class: Class) -> usize {
+        let free = self.slots.saturating_sub(running.all);
+        if waited_for(class) || self.slots <= self.kept {
+            return free;
+        }
+        // Not all that are free but the kept: while people fill the kept slot and more, each slot
+        // they free would look like the kept one, and nothing else would ever run.
+        free.min((self.slots - self.kept).saturating_sub(running.unattended))
     }
+}
+
+/// The slots of an engine that are taken.
+#[derive(Clone, Copy, Debug, Default)]
+struct Running {
+    all: usize,
+    /// Those of them by requests nobody waits for.
+    unattended: usize,
 }
 
 /// When a request joined: it keeps its turn when its engine goes and it joins again.
@@ -61,8 +70,8 @@ struct Waiter {
 
 struct State {
     limits: Limits,
-    /// By engine: the slots taken.
-    running: HashMap<String, usize>,
+    /// By engine, those that run any request.
+    running: HashMap<String, Running>,
     /// By turn number.
     waiters: BTreeMap<u64, Waiter>,
     next: u64,
@@ -70,7 +79,7 @@ struct State {
 
 impl State {
     fn free(&self, engine: &str, class: Class) -> usize {
-        let running = self.running.get(engine).copied().unwrap_or(0);
+        let running = self.running.get(engine).copied().unwrap_or_default();
         self.limits.free(running, class)
     }
 
@@ -107,12 +116,18 @@ impl State {
             let Some(waiter) = self.waiters.remove(&number) else {
                 continue;
             };
+            let unattended = !waited_for(waiter.class);
             let slot = Slot {
                 engine: engine.clone(),
+                unattended,
                 queue: Some(queue.clone()),
             };
             match waiter.grant.send(slot) {
-                Ok(()) => *self.running.entry(engine).or_default() += 1,
+                Ok(()) => {
+                    let running = self.running.entry(engine).or_default();
+                    running.all += 1;
+                    running.unattended += usize::from(unattended);
+                }
                 // Its ticket leaves the queue before it goes, so this doesn't happen; the slot was
                 // never counted, and giving it back here would take the lock again.
                 Err(mut slot) => slot.queue = None,
@@ -159,7 +174,7 @@ impl Queue {
         let mut loads: BTreeMap<String, (usize, usize)> = state
             .running
             .iter()
-            .map(|(engine, running)| (engine.clone(), (*running, 0)))
+            .map(|(engine, running)| (engine.clone(), (running.all, 0)))
             .collect();
         for waiter in state.waiters.values() {
             loads.entry(waiter.home.clone()).or_default().1 += 1;
@@ -274,6 +289,7 @@ impl Drop for Ticket {
 /// One of an engine's slots, given to the next request when this is dropped.
 pub struct Slot {
     engine: String,
+    unattended: bool,
     queue: Option<Queue>,
 }
 
@@ -290,8 +306,9 @@ impl Drop for Slot {
         };
         let mut state = queue.0.lock();
         if let Some(running) = state.running.get_mut(&self.engine) {
-            *running -= 1;
-            if *running == 0 {
+            running.all -= 1;
+            running.unattended -= usize::from(self.unattended);
+            if running.all == 0 {
                 state.running.remove(&self.engine);
             }
         }

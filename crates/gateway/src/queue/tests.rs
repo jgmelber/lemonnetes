@@ -183,3 +183,27 @@ async fn a_request_that_stays_on_its_engine_takes_no_other_that_became_ready() {
     drop(slot);
     assert_eq!(stays.try_slot().unwrap().engine(), "a");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
+    let queue = queue(2, 1, 8);
+    let mut people: Vec<_> = (0..2)
+        .map(|_| join(&queue, Interactive, &["a"]).try_slot().unwrap())
+        .collect();
+    let mut agent = join(&queue, Agent, &["a"]);
+    tokio::time::advance(AGING * 2).await;
+    let mut person = join(&queue, Interactive, &["a"]);
+    drop(people.pop());
+    let agents = agent
+        .try_slot()
+        .expect("it came first, and is as urgent now");
+    assert!(person.try_slot().is_none());
+    // One agent and one person run; the person's slot is the kept one.
+    let mut second = join(&queue, Agent, &["a"]);
+    tokio::time::advance(AGING * 2).await;
+    drop(people.pop());
+    assert!(second.try_slot().is_none());
+    assert!(person.try_slot().is_some());
+    drop(agents);
+    assert!(second.try_slot().is_some());
+}
