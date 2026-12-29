@@ -620,13 +620,6 @@ impl Control {
             .map(|(ready, _)| ready)
     }
 
-    /// Whether `deployment` is still one of the ready engines the key's session may use for
-    /// `model`, as a request waiting for its slot checks at each change, without opening another.
-    pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
-        self.ready_now(key, model)
-            .is_ok_and(|ready| ready.iter().any(|c| c.deployment == deployment))
-    }
-
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash, trace_id: TraceId) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
