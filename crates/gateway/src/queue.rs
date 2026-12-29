@@ -270,10 +270,15 @@ impl Ticket {
             return;
         }
         waiter.engines.retain(|e| engines.contains(&e.as_str()));
+        let had = waiter.engines.len();
         for engine in engines {
             if !waiter.engines.iter().any(|e| e == engine) {
                 waiter.engines.push((*engine).to_owned());
             }
+        }
+        // Each change to the cluster wakes every waiting request, few of them with news.
+        if waiter.engines.len() == had {
+            return;
         }
         state.grant(&self.queue, Instant::now());
     }

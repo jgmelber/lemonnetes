@@ -207,3 +207,19 @@ async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
     drop(agents);
     assert!(second.try_slot().is_some());
 }
+
+#[tokio::test]
+async fn a_change_to_the_cluster_that_brings_a_request_no_engine_costs_it_no_pass_of_the_queue() {
+    let queue = queue(1, 0, 2000);
+    let _slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let waiting: Vec<_> = (0..2000)
+        .map(|_| join(&queue, Interactive, &["a"]))
+        .collect();
+    let started = std::time::Instant::now();
+    for ticket in &waiting {
+        ticket.serve(&["a"]);
+    }
+    let took = started.elapsed();
+    // Some milliseconds, against seconds for 2,000 passes over 2,000 requests.
+    assert!(took < Duration::from_millis(500), "{took:?}");
+}
