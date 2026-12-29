@@ -245,3 +245,46 @@ async fn an_engine_that_became_ready_goes_to_the_first_served_whoever_hears_of_i
     assert!(agent.try_slot().is_none(), "one that joins hears first too");
     assert_eq!(person.try_slot().unwrap().engine(), "b");
 }
+
+/// On real threads: requests of each class join, hear of engines, give up, or run, all at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn requests_that_join_wait_leave_and_run_at_once_all_end_and_no_engine_runs_too_many() {
+    const SLOTS: usize = 3;
+    let queue = queue(SLOTS, 1, 1000);
+    let most = |queue: &Queue| {
+        let state = queue.0.lock();
+        for (engine, running) in &state.running {
+            assert!(running.all <= SLOTS, "{engine}: {running:?}");
+            assert!(running.unattended < SLOTS, "{engine}: {running:?}");
+        }
+    };
+    let requests = (0..600_usize).map(|i| {
+        let queue = queue.clone();
+        tokio::spawn(async move {
+            let class = [Interactive, Completion, Agent, Background][i % 4];
+            let mut ticket = match i % 5 {
+                0 => queue.join(class, on(&["a"]), None, true).unwrap(),
+                1 => join(&queue, class, &["b"]),
+                _ => join(&queue, class, &["a", "b"]),
+            };
+            tokio::task::yield_now().await;
+            ticket.serve(&["a", "b", "c"]);
+            most(&queue);
+            if i % 7 == 0 {
+                return;
+            }
+            let slot = ticket.slot().await.expect("a waiting request is served");
+            most(&queue);
+            tokio::task::yield_now().await;
+            drop(slot);
+        })
+    });
+    let requests = futures::future::join_all(requests.collect::<Vec<_>>());
+    let ended = tokio::time::timeout(Duration::from_secs(20), requests).await;
+    for request in ended.expect("a request waits though slots are free") {
+        request.unwrap();
+    }
+    let state = queue.0.lock();
+    assert!(state.running.is_empty(), "{:?}", state.running);
+    assert!(state.waiters.is_empty());
+}
