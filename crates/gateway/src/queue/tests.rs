@@ -223,3 +223,25 @@ async fn a_change_to_the_cluster_that_brings_a_request_no_engine_costs_it_no_pas
     // Some milliseconds, against seconds for 2,000 passes over 2,000 requests.
     assert!(took < Duration::from_millis(500), "{took:?}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_became_ready_goes_to_the_first_served_whoever_hears_of_it_first() {
+    // Engine b joins a, or replaces it.
+    for ready in [&["a", "b"][..], &["b"]] {
+        let queue = queue(1, 0, 8);
+        let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+        let mut stays = queue.join(Interactive, on(&["a"]), None, true).unwrap();
+        let mut person = join(&queue, Interactive, &["a"]);
+        let mut agent = join(&queue, Agent, &["a"]);
+        agent.serve(ready);
+        assert!(agent.try_slot().is_none(), "{ready:?}");
+        assert!(stays.try_slot().is_none(), "its prompt is cached on a");
+        assert_eq!(person.try_slot().unwrap().engine(), "b", "{ready:?}");
+    }
+    let queue = queue(1, 0, 8);
+    let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut person = join(&queue, Interactive, &["a"]);
+    let mut agent = join(&queue, Agent, &["a", "b"]);
+    assert!(agent.try_slot().is_none(), "one that joins hears first too");
+    assert_eq!(person.try_slot().unwrap().engine(), "b");
+}

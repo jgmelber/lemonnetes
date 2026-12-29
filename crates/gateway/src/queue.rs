@@ -90,6 +90,21 @@ impl State {
             .count()
     }
 
+    /// Lets `new` serve every request waiting for one of `had` too, but those that stay: an engine
+    /// serves one model at one label, so requests that share one share them all.
+    fn offer(&mut self, had: &[String], new: &[String]) {
+        for waiter in self.waiters.values_mut() {
+            if waiter.stays || !waiter.engines.iter().any(|e| had.contains(e)) {
+                continue;
+            }
+            for engine in new {
+                if !waiter.engines.contains(engine) {
+                    waiter.engines.push(engine.clone());
+                }
+            }
+        }
+    }
+
     /// Gives every free slot to the first request that may take it: by class, one class better for
     /// each `aging` waited, then by turn. One pass is enough, since a grant only takes slots.
     fn grant(&mut self, queue: &Queue, now: Instant) {
@@ -208,6 +223,7 @@ impl Queue {
             state.next += 1;
             Turn { number, since: now }
         });
+        state.offer(&engines, &engines);
         let (grant, granted) = oneshot::channel();
         state.waiters.insert(
             turn.number,
@@ -260,7 +276,8 @@ impl Ticket {
     }
 
     /// Lets exactly `engines` serve the request, those it had already in the order it had them,
-    /// unless it stays on its own.
+    /// unless it stays on its own. The new ones serve those waiting with it too, so whichever
+    /// hears of an engine first doesn't take it from one served before it.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
         let Some(waiter) = state.waiters.get_mut(&self.turn.number) else {
@@ -269,17 +286,20 @@ impl Ticket {
         if waiter.stays {
             return;
         }
+        let had = waiter.engines.clone();
         waiter.engines.retain(|e| engines.contains(&e.as_str()));
-        let had = waiter.engines.len();
-        for engine in engines {
-            if !waiter.engines.iter().any(|e| e == engine) {
-                waiter.engines.push((*engine).to_owned());
-            }
-        }
+        let new: Vec<String> = engines
+            .iter()
+            .filter(|engine| !had.iter().any(|e| e == *engine))
+            .map(|engine| (*engine).to_owned())
+            .collect();
         // Each change to the cluster wakes every waiting request, few of them with news.
-        if waiter.engines.len() == had {
+        if new.is_empty() {
             return;
         }
+        // Its own may all have gone, so it's offered them itself.
+        waiter.engines.extend(new.iter().cloned());
+        state.offer(&had, &new);
         state.grant(&self.queue, Instant::now());
     }
 }
