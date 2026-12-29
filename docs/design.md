@@ -154,7 +154,9 @@ Operators declare models with the SHA-256 of every file, hidden ones included ([
 
 ## The gateway
 
-The gateway runs as one replica. A rollout starts the new pod first, and the old one gives its open answers up to `gateway.drainSeconds`, 600 s by default. `gateway.enabled=false` keeps Lemonade's own Service instead.
+The gateway runs as one replica. A rollout starts the new pod first, and the old one gives its open answers up to `gateway.drainSeconds`, 600 s by default. Control in the old pod stops writing at its SIGTERM, and control in the new pod starts writing once the old pod is gone. `gateway.enabled=false` keeps Lemonade's own Service instead.
+
+**One replica, and why.** What the gateway counts lives in its pod: each engine's running and waiting requests, the body budget and each person's share of it, each address's connections, the engine each key last used, and the key that began each MCP session. A second replica would admit up to `engineParallel` more requests to each engine, send a key to another engine than the one holding its cached prompt, when its label has several, and answer a `/mcp` request that reaches the other pod with 404, so MCP clients begin their session again. Control's writes agree across pods, which is why a rollout may run two for a while. More replicas would need those counts shared first; the roadmap's **No single point of failure** tracks it.
 
 Control defines five custom resources:
 
@@ -170,7 +172,7 @@ The chart writes Models and ModelDeployments from values. The API server refuses
 
 ### A gateway of Lemonnetes's own
 
-Any existing proxy would need a plugin of Lemonnetes's own to read Users and Sessions, leaving it only the HTTP and TLS layer that hyper and rustls provide. On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event ([findings](findings.md#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included)). Envoy with such a plugin failed open ([findings](findings.md#on-the-cpu-a-standard-proxy-carrying-lemonnetess-checks-added-31-to-35-ms-to-the-first-token)). agentgateway lets a revoked key's requests in progress complete ([its docs](https://agentgateway.dev/docs/standalone/latest/llm/cost-controls/virtual-keys/)), while the gateway refuses one still waiting for a slot. agentgateway and the llm-d router could replace it once llama.cpp takes a per-request cache key and agentgateway refuses a revoked key's waiting requests.
+Any existing proxy would need a plugin of Lemonnetes's own to read Users and Sessions, leaving it only the HTTP and TLS layer that hyper and rustls provide. On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event ([findings](findings.md#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included)). Envoy with such a plugin failed open ([findings](findings.md#on-the-cpu-a-standard-proxy-carrying-lemonnetess-checks-added-31-to-35-ms-to-the-first-token)). agentgateway lets a revoked key's requests in progress complete ([its docs](https://agentgateway.dev/docs/standalone/latest/llm/cost-controls/virtual-keys/)), while the gateway refuses one still waiting for a slot. During a rollout, though, both pods count each engine's slots for up to `gateway.drainSeconds`, since the new one doesn't know what the old one still runs. llama-server may then queue requests past its slots, already granted and outside the slot wait, where revocation can't refuse them. agentgateway and the llm-d router could replace it once llama.cpp takes a per-request cache key and agentgateway refuses a revoked key's waiting requests.
 
 ### HTTPS, and what trusting its certificate means
 
@@ -199,7 +201,7 @@ Open WebUI runs from its own chart, with values Lemonnetes ships and tests, in a
 
 ### Routing by the key's exact label
 
-Control lists the ready engines whose label equals the key's and that serve the model asked for. The gateway rewrites `model` to the engine's per-label name, and restores the client's in the answer. An engine is ready once its Lemonade has registered it and every ready endpoint of its Service is on its node; the gateway connects to that endpoint, never the Service's name, and asks Lemonade to load the engine ahead of its first request. An answer from an engine that wasn't loaded carries `L8s-Cold-Start: true`.
+Control lists the ready engines whose label equals the key's and that serve the model asked for. The gateway rewrites `model` to the engine's per-label name, and restores the client's in the answer. An engine is ready once its Lemonade has registered it and every ready endpoint of its Service is on its node; the gateway connects to that endpoint, never the Service's name, and asks Lemonade to load the engine ahead of its first request.
 
 With one label's engines on several hosts, a key stays on its last engine, for up to 1,024 keys, while that engine has a free slot or no engine has one, so it finds its cache. Otherwise the gateway takes the engine with the most free slots. Lemonade unloads every engine to retry a failed load, so the gateway asks only once, and logs the failure.
 
@@ -233,8 +235,8 @@ Once the gateway knows a request's Session, the answer, refusals included, carri
 
 - **Before the key:** a client has 10 s to send its headers, and one address holds at most 64 of 512 connections (`gateway.connectionsPerSource`). Bodies held at once total at most 128 MiB; a body counts twice its size while it's checked, then the size the gateway sends on. The gateway closes the connection after any answer before a valid key.
 - **Per person:** a quarter of the body budget, and 16 bodies at once, else 429 `user_bodies_busy`.
-- **Per label:** requests waiting for a slot hold at most a quarter of the body budget, else 429 `engine_busy` at once.
-- **Per engine:** `engineParallel` running (4 by default, 2 from `l8s install` on the CPU) and 32 waiting, each waiting up to 300 s (`gateway.slotWaitSeconds`), else 429 `engine_busy`, with `Retry-After`.
+- **Per label:** requests waiting for a slot hold at most a quarter of the body budget, else 503 `engine_busy` at once.
+- **Per engine:** `engineParallel` running (4 by default, 2 from `l8s install` on the CPU) and 32 waiting, each waiting up to 300 s (`gateway.slotWaitSeconds`), else 503 `engine_busy`, with `Retry-After`.
 - **Timeouts:** 120 s waiting for an engine to be ready (`gateway.holdSeconds`), then 503 `not_ready`; 600 s to an unstreamed answer's headers (`gateway.headersTimeoutSeconds`); and 60 s of a stream's silence, or of a client reading none (`gateway.idleTimeoutSeconds`), then the connection is cut.
 
 An `engine_busy` message names only the key's label's engine, so it reveals no other. A slot frees when its answer ends, while the gateway holds up to 256 KiB for a slow client. The gateway's pod requests 128 MiB, under a limit of 1 GiB, and peaked at 13.4 MiB in tests.
@@ -247,24 +249,24 @@ The gateway refuses a key's new requests, and withholds answers not yet streamed
 
 - the key closes or expires;
 - its User is deleted, or loses clearance for its label;
-- its engine is retagged to serve another label;
-- its Node is deleted or recreated, or its Model recreated;
+- its engine comes to serve another label, by a retag or its Model's approvals;
 - with several hosts, its engine's host loses its kind's label or a tag of the engine's label, even once an upgrade removes their ModelDeployments.
 
 Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](https://github.com/lemonade-sdk/lemonnetes/issues/31) would end it.
 
-Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage. Shuttle tests run control and the gateway's routing under thousands of schedules: every request ends exactly once, and nothing is granted after a revocation.
+Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage.
 
 ### Audit
 
 The gateway writes one content-free JSON line per decision to stdout, in OpenTelemetry's field names where they exist, naming a tool call's tool but never its arguments.
 
 - **Refusals:** every refusal of a request under a valid key writes exactly one line, with its code.
-- **Tool calls:** a `tools/call`'s decision, and its refusal when its key already runs 2 calls, name the call by its JSON-RPC id (`jsonrpc.request.id`, left out past 64 characters), which [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic) keeps unique in a session, and its MCP session by the SHA-256 of the session's ID (`mcp.session.id`), never the ID, which lets the key's holder use the session. The names are OpenTelemetry's [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/56cac97c800e7b669d0328098cf036583083690d/docs/mcp/registry/spans/mcp.server.md).
+- **Tool calls:** a `tools/call`'s decision, and its refusal when its key already runs 2 calls, name the call by its JSON-RPC id (`jsonrpc.request.id`, left out past 64 characters, and quoted when a string reads as JSON, so `"7"` and `7` stay two calls), which [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic) keeps unique in a session, and its MCP session by the SHA-256 of the session's ID (`mcp.session.id`), never the ID, which lets the key's holder use the session. The names are OpenTelemetry's [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/56cac97c800e7b669d0328098cf036583083690d/docs/mcp/registry/spans/mcp.server.md).
 - **Delivered or withheld:** a completed request's line says whether its answer was `delivered` or `withheld` (`l8s.answer`). A streamed answer goes out as it comes, so one whose key closed before its end is refused but delivered.
 - **Failures** end `request_failed`, with the error's kind (`error.type`) when the engine names one, never its message.
+- **Request IDs:** every answer carries a random ID in `x-request-id`, and on `/v1/messages` in `request-id` and a refusal's `request_id` too. Each line of its request carries it as `trace_id`.
 
-A log collector ships the lines off the host, and must rejoin lines containerd splits at 16 KiB; without one, they share the kubelet's rotation, 5 files of 10 MiB by default. Root on the host controls the writer, so tamper evidence belongs to the collector.
+A log collector ships the lines off the host, and must rejoin lines containerd splits at 16 KiB; without one, they last only until the gateway's pod is replaced, as every upgrade to a new version does, or its container restarts twice, and within that for the kubelet's rotation, 5 files of 10 MiB by default. Root on the host controls the writer, so tamper evidence belongs to the collector.
 
 ## Tools
 
@@ -276,7 +278,6 @@ A Tool lists the tags it's approved for and the server's tools it approves, by n
 
 - **A per-call tool** keeps nothing between calls, so it serves a session whose every tag it's approved for: one approved for `[research, hr]` serves `{}`, `{research}`, `{hr}`, and `{research, hr}`.
 - **A tool that reaches the internet** serves public sessions only.
-- **Any other `perLabel` Tool** control refuses, with the reason in its status.
 
 ### `/mcp` on the gateway
 
@@ -297,9 +298,9 @@ The network enforces the list too. The fetcher reaches only DNS and an egress pr
 
 ## Metrics and the dashboard
 
-The gateway serves Prometheus metrics in plain HTTP on port 13310, without a key, only to the pods in `metrics.namespace` with the labels in `metrics.prometheusLabels`. They count requests, tokens, latency, and each engine's slots and queue, by route, tags, and engine. No label names a person, key, Session, or request, or holds a prompt or an answer. The gateway relays Lemonade's metrics at `/metrics/lemonade`, keeping only labels that name a model or an engine's kind.
+The gateway serves Prometheus metrics in plain HTTP on port 13310, without a key, only to the pods in `metrics.namespace` with the labels in `metrics.prometheusLabels`. They count requests, latency, and each engine's slots and queue, by route, tags, HTTP status, and engine. No label names a person, key, Session, or request, or holds a prompt or an answer. Time to first token and request duration carry OpenMetrics exemplars: each bucket's last request's random ID, which finds its audit lines in a Prometheus that stores exemplars. The gateway relays Lemonade's metrics at `/metrics/lemonade`, keeping only labels that name a model or an engine's kind.
 
-With the gateway's PodMonitor, the chart adds alerts on mass User deletion, the certificate's expiry, stale control, unknown keys, and an unreachable Lemonade ([what each means](playbooks/dashboards.md#what-each-graph-shows)). The dashboard is Perses, not Grafana, because its dashboard is a file the chart ships and it needs no database. It runs read-only, without accounts, behind a port-forward.
+With the gateway's PodMonitor, the chart adds the alerts [the dashboards playbook lists](playbooks/dashboards.md#what-each-graph-shows). The dashboard is Perses, not Grafana, because its dashboard is a file the chart ships and it needs no database. It runs read-only, without accounts, behind a port-forward.
 
 ## Hosted agents
 

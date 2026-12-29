@@ -104,8 +104,8 @@ Each panel's description, beside its title, says what it shows and what empty me
 
 - **Host total:** everything on each host, from node-exporter.
 - **Serving (shared):** Lemonade and its engines, unsplit, since one engine serves chat and agents at once.
-- **People's work:** Open WebUI, and tool sandboxes a person called.
-- **Agents' work:** Coder's workspaces, as supervised, and tool sandboxes an agent called, supervised or unattended.
+- **People's work:** Open WebUI, and tool sandboxes, whose caller isn't known.
+- **Agents' work:** Coder's workspaces, as supervised, and the same tool sandboxes.
 - **Lemonnetes system:** the gateway with control, the download Job, Coder's server, and the monitoring stack.
 
 How to read them:
@@ -122,7 +122,7 @@ The graphs whose titles need more:
 - **GPU memory:** the fullest AMD GPU's share in use of its larger pool: GTT, the system memory the GPU maps, on an APU such as a Strix Halo; VRAM on a discrete GPU, or an APU with a large carve-out.
 - **Power:** the watts an AMD GPU's sensors report, the whole chip's on an APU. It's empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them, and node-exporter isn't root.
 - **Model download:** the download Job's state, host, start, and duration. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model.
-- **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them.
+- **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them; the latter lists a Warning Event each time an engine turned to a reason that needs your action, such as `DuplicateModelName` or `ResizeRefused`.
 - **Time to first token:** from a request's arrival at the gateway to its streamed answer's first text or tool call.
 - **Requests by outcome:** served, `ok` or `cut` for a stream stopped early, in blue; refused, with a code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway), in red; and failed, such as `engine_error` for Lemonade's error, in dashed amber. **Refused, by reason** lists each refusal.
 - **Request bodies held:** bytes the gateway holds, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`.
@@ -141,14 +141,15 @@ Each alert fires when:
 - **`L8sInvalidKeys`:** more than 1 request a second with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key, since the OpenAI and Anthropic SDKs don't retry a refused key.
 - **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.
 - **`L8sGatewayBusy`:** the gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**.
+- **`L8sRequestsFailing`:** more than 5% of requests, at more than one every 20 seconds, have been answered with a 5xx for 10 minutes, a 503 refusal such as `not_ready` included. **Requests by tags and outcome** and [Troubleshooting](troubleshooting.md#errors-from-the-gateway) name the codes.
 
 ### What the metrics name
 
 The metrics keep people's names out:
 
-- **The gateway's metrics,** and the Lemonade metrics it relays, name no person, key, Session, or request ([design.md](../design.md#metrics-and-the-dashboard)). The relay drops labels such as `checkpoint`, a path that can name a person.
+- **The gateway's metrics,** and the Lemonade metrics it relays, name no person, key, or Session, and a request only by its random ID, in the exemplars of the latency histograms ([design.md](../design.md#metrics-and-the-dashboard)). The relay drops labels such as `checkpoint`, a path that can name a person.
 - **kube-state-metrics** names pods and Jobs only in `lemonade` and `monitoring`, since elsewhere a pod's name, such as a workspace's, can name a person. It reads no Users or Sessions.
-- **cAdvisor's relabeling** keeps pod names only in `lemonade`, `monitoring`, and `coder`. In the other namespaces it reads, it keeps only each pod's UID and scope, before Prometheus stores anything. The recording rules join a sandbox's caller's kind by that UID.
+- **cAdvisor's relabeling** keeps pod names only in `lemonade`, `monitoring`, and `coder`. In the other namespaces it reads, it keeps only each pod's UID and scope, before Prometheus stores anything. The recording rules find a claimed sandbox by that UID.
 
 ## Use your own Prometheus and Perses
 

@@ -4,25 +4,28 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ## Errors from the gateway
 
-`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own.
+`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own. The answer's `x-request-id` header finds its request's audit lines, as their `trace_id`.
 
 | Status | Codes | Cause and fix |
 | --- | --- | --- |
-| 401 | `invalid_api_key` | The key is missing, closed, or expired, or its User was deleted; the gateway's log says which. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>`, or issue a new one |
+| 401 | `invalid_api_key` | The key is missing, closed, or expired, or its User was deleted. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>`, or issue a new one |
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model at the key's exact tags, or the tags exceed the User's clearance. Add an engine, or issue a key with the right tags |
-| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut` | The engine was deleted, retagged, or replaced, as by an upgrade that changes `engines`. Retry |
+| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut`, `node_not_trusted` | The engine was deleted, retagged, or replaced, as by an upgrade that changes `engines`, or its host stopped being trusted for the key's tags. Retry |
+| 403 | `denied` | The key may not use that model. Use one that `/v1/models` lists |
 | 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, nested at most 64 deep |
 | 400 | `field_not_served`, `invalid_form` | Send only the fields the message lists. Send speech to text as `multipart/form-data`, with the audio as `file` |
 | 400 | `field_out_of_range` | Bring the field the message names into its range, as the number or text it is |
+| 400 | `template_argument` | Send `chat_template_kwargs` only at the top level, with only `enable_thinking`, true or false. An operator sets a model's other chat template arguments in its `llamacpp_args` |
 | 400 | `prompt_control` | Take `sd_cpp_extra_args` out of the image's prompt |
 | 400 | `system_role` | On `/v1/messages`, put system text in the top-level `system` field, not `messages` |
-| 400 | none, and no body | The gateway can't read the request as HTTP, as with a stray carriage return in a header. Its log says why, at warn |
+| 400 | none, and no body | The gateway can't read the request as HTTP, as with a stray carriage return in a header |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429, 503 | `engine_busy`, `user_bodies_busy`, `gateway_busy` | The engine's slots and queue are full, or the person's or gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
-| 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung, or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
+| 429 | `user_bodies_busy` | The person's share of request bodies is full, across their keys ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 503 | `engine_busy`, `gateway_busy` | The engine's slots and queue are full, or the gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 502, 504 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung (504), or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
 | Lemonade's status | `engine_error` | Lemonade answered a failure with no JSON body to say why. `l8s logs` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After`; `l8s status` shows each engine's readiness, and why |
@@ -30,8 +33,9 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 400 on `/mcp` | `batch_not_served`, `method_not_served`, `invalid_message` | Send one JSON-RPC message per request, with a method the message lists |
 | 404, 503 on `/mcp` | `tools_not_enabled`, `no_tools` | [Turn tools on](shared-tools.md#turn-tools-on), or wait for a Tool to be served |
 | 200 on `/mcp` | `too_many_tool_calls` | The key has 2 tool calls running. Try again once one ends |
+| 403 on `/mcp` | `origin_not_allowed` | The request carried an `Origin` header, as a page in a browser sends, and no browser's client is served. Call `/mcp` from an app |
 | 403, 404 on `/mcp` | `session_of_another_key`, `session_not_found` | An MCP session belongs to the key that began it, and ends after 30 minutes unused, or at a gateway restart. Begin another |
-| 502 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
+| 502, 504 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer, or not within 10 minutes. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
 | 500 | `internal_error`, `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
 
 ## Problems and fixes

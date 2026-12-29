@@ -62,7 +62,7 @@ engineParallel: 2
 
 Then run the script again with `--release lemonade`. It downloads the model's 23.3 GB within its 30-minute timeout.
 
-- **Slots:** a second slot runs a subagent or another session beside a turn, for another `ctxSize` of KV cache ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). Requests beyond the slots wait up to `gateway.slotWaitSeconds`, then get 429 `engine_busy`.
+- **Slots:** a second slot runs a subagent or another session beside a turn, for another `ctxSize` of KV cache ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). Requests beyond the slots wait up to `gateway.slotWaitSeconds`, then get 503 `engine_busy`.
 - **Thinking:** `thinking: true` keeps the engine thinking, as when Claude Code passed its tasks ([Thinking and sampling](models.md#thinking-and-sampling)). Claude Code can't turn it on.
 - **Another model:** take its pins as in [Declare models](models.md#declare-models), with a `ctxSize` of 32,768 or more for Claude Code's instructions and tools.
 - **The prompt cache:** people with the same tags share it ([security.md](../security.md#threats)).
