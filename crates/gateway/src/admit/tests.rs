@@ -265,6 +265,40 @@ async fn people_take_the_kept_slot_and_the_next_ones_before_agents_that_came_fir
 }
 
 #[tokio::test]
+async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() {
+    const AGENT_KEY: &str = "l8s-agent";
+    let (mut world, engine) = World::alice();
+    let mut agents = session(&objects(0).0, AGENT_KEY, "finance");
+    agents.spec.class = Class::Agent;
+    put(&mut world.sessions, agents);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let ask = |key| tokio::spawn(gateway.clone().handle(post(PATH, key, CHAT)));
+    let running = ask(KEY);
+    let on_running = engine.take().await;
+    let agent = ask(AGENT_KEY);
+    waits_at(&gateway, "engine-finance").await;
+    let person = ask(KEY);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while waiting(&gateway, "engine-finance") < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("both wait for the one slot");
+    ok(running, on_running).await;
+    for (call, class) in [(person, "interactive"), (agent, "agent")] {
+        let sent = engine.take().await;
+        sent.json(ANSWER).await;
+        let answer = tokio::time::timeout(Duration::from_secs(5), call).await;
+        let answer = answer.unwrap_or_else(|_| panic!("the slot wasn't the {class} request's"));
+        assert_eq!(answer.unwrap().unwrap().headers()[CLASS], class);
+    }
+}
+
+#[tokio::test]
 async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first() {
     for frees in [0, 1] {
         let (world, engines) = World::hosts(2);
