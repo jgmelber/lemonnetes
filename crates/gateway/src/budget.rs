@@ -42,14 +42,22 @@ pub(crate) struct Received {
 /// A request's share of the body budget: its person's, then the gateway's.
 pub(crate) type Budget = (OwnedSemaphorePermit, OwnedSemaphorePermit);
 
-/// `body` as it goes on, holding `budget`, shrunk to the body's `size`, until it's sent and dropped.
-pub(crate) fn holding(body: Bytes, mut budget: Budget, size: usize) -> BoxBody<Bytes, Infallible> {
+/// `budget`, shrunk to a body's `size`.
+pub(crate) fn shrunk(mut budget: Budget, size: usize) -> Budget {
     for permit in [&mut budget.0, &mut budget.1] {
         drop(permit.split(permit.num_permits().saturating_sub(size)));
     }
+    budget
+}
+
+/// `body` as it goes on, holding `held`, its budget, until it's sent and dropped.
+pub(crate) fn holding<H>(body: Bytes, held: H) -> BoxBody<Bytes, Infallible>
+where
+    H: Send + Sync + 'static,
+{
     Full::new(body)
         .map_frame(move |frame| {
-            let _ = &budget;
+            let _ = &held;
             frame
         })
         .boxed()

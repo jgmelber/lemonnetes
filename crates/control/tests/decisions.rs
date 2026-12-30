@@ -1771,3 +1771,26 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     retagged.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
     assert_eq!(after_replacement(retagged), Err(Denial::RequestCut));
 }
+
+#[tokio::test]
+async fn a_request_taken_off_its_engine_is_dispatched_again_and_only_by_its_own_key() {
+    let world = World::new();
+    let (control, own, other) = (&world.control, key_hash("key-a"), key_hash("key-b"));
+    let request = control
+        .open_request(&own, TraceId::random(), None, Class::default())
+        .unwrap()
+        .request;
+    let dispatch = || control.dispatch(&own, request, &name(DEPLOYMENT));
+    assert_eq!(
+        denial(control.requeue_request(&own, request)),
+        Denial::RequestNotStarted
+    );
+    dispatch().unwrap();
+    assert_eq!(
+        denial(control.requeue_request(&other, request)),
+        Denial::UnknownRequest
+    );
+    assert_eq!(denial(dispatch()), Denial::RequestNotUnstarted);
+    control.requeue_request(&own, request).unwrap();
+    dispatch().unwrap();
+}
