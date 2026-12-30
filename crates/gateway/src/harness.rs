@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
+    Checkpoint, Class, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
     SessionSpec, Tool, User, UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
@@ -370,6 +370,7 @@ pub(crate) fn session(user: &User, key: &str, label: &str) -> Session {
         spec: SessionSpec {
             label: vec![label.to_owned()],
             expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
         },
     }
 }
@@ -509,6 +510,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
         spec: SessionSpec {
             label: vec!["finance".to_owned()],
             expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
         },
     };
     let model = Model {

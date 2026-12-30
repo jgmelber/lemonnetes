@@ -661,6 +661,7 @@ mod tests {
             spec: SessionSpec {
                 label: Vec::new(),
                 expires_at: Time(Timestamp::now() - SignedDuration::from_mins(1)),
+                class: crate::crd::Class::default(),
             },
         })
     }
