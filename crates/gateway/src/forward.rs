@@ -126,7 +126,7 @@ impl Gateway {
             )
             .param("model")
         })?;
-        let mut opened = self.open_held(&key, trace_id, &model).await?;
+        let mut opened = self.open_held(&key, trace_id, &model, caller.class).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,

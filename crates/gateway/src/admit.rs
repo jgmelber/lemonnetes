@@ -258,11 +258,12 @@ impl Gateway {
         key: &KeyHash,
         trace_id: TraceId,
         model: &Name,
+        class: Class,
     ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
         let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, trace_id, Some(model))
+        self.control.open_request(key, trace_id, Some(model), class)
     }
 
     /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
