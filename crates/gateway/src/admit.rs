@@ -214,8 +214,9 @@ impl Gateway {
             .cloned()
     }
 
-    /// A ticket for a slot of the session's last engine if `choose` picks it, or else of any of
-    /// `candidates`, preferred in the order it picks them, at `turn` if the request had one.
+    /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
+    /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
+    /// at `turn` if the request had one.
     fn admit(
         &self,
         session: &str,
@@ -235,12 +236,9 @@ impl Gateway {
                 break;
             };
             left.retain(|c| c.deployment != next.deployment);
-            stays = engines.is_empty() && Some(&next.deployment) == cached.as_ref();
-            engines.push(next.deployment);
             // Reading its prompt again elsewhere takes longer than most waits for its own engine.
-            if stays {
-                break;
-            }
+            stays |= engines.is_empty() && Some(&next.deployment) == cached.as_ref();
+            engines.push(next.deployment);
         }
         self.queue
             .join(class, engines, turn, stays)

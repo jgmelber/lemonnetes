@@ -747,3 +747,59 @@ fn a_request_dropped_at_any_await_ends_once_and_gives_back_all_it_held() {
         }
     }
 }
+
+/// On real threads: sessions cached on an engine with one place left all choose it, and those that
+/// come to it after it's taken take the other engine's room rather than none.
+#[tokio::test]
+async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
+    let (world, _engines) = World::hosts(2);
+    let opened =
+        world
+            .control
+            .open_request(&KeyHash::of(KEY), TraceId::random(), None, Class::default());
+    let candidates = opened.unwrap().candidates;
+    let gateway = world.gateway(config());
+    let sessions = [
+        "uid-1", "uid-2", "uid-3", "uid-4", "uid-5", "uid-6", "uid-7", "uid-8",
+    ];
+    for session in sessions {
+        gateway.remember(session.to_owned(), ENGINES[0].to_owned());
+    }
+    for round in 0..2000 {
+        // Every slot taken, and all but one of the cached engine's places, so it's chosen first.
+        let join = |engine: &str| {
+            let engines = vec![engine.to_owned()];
+            gateway
+                .queue
+                .join(Class::default(), engines, None, false)
+                .unwrap()
+        };
+        let _loaded: Vec<Ticket> = (0..PARALLEL + ENGINE_WAITING - 1)
+            .map(|_| join(ENGINES[0]))
+            .chain((0..PARALLEL).map(|_| join(ENGINES[1])))
+            .collect();
+        let start = std::sync::Barrier::new(sessions.len());
+        let placed: Vec<bool> = std::thread::scope(|scope| {
+            let admits: Vec<_> = sessions
+                .map(|session| {
+                    let (gateway, candidates, start) = (&gateway, &candidates, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        let placed = gateway.admit(session, Class::default(), candidates, None);
+                        matches!(placed, Placed::Admitted(_))
+                    })
+                })
+                .into_iter()
+                .collect();
+            admits
+                .into_iter()
+                .map(|admit| admit.join().unwrap())
+                .collect()
+        });
+        let turned_away = placed.iter().filter(|placed| !**placed).count();
+        assert_eq!(
+            turned_away, 0,
+            "round {round}: turned away though the other engine had room"
+        );
+    }
+}

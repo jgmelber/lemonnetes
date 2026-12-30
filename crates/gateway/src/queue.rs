@@ -199,16 +199,24 @@ impl Queue {
 
     /// Joins the queue for a slot of any of `engines`, the preferred first, at `turn` if the
     /// request had one already; or `None` when none of them has a slot or a place left. One that
-    /// `stays` is served by no engine that gets ready later.
+    /// `stays` waits for the first alone while it has room, and is served by no engine that gets
+    /// ready later; once it has none, the others serve it as if it didn't stay.
     pub fn join(
         &self,
         class: Class,
-        engines: Vec<String>,
+        mut engines: Vec<String>,
         turn: Option<Turn>,
         stays: bool,
     ) -> Option<Ticket> {
         let now = Instant::now();
         let mut state = self.0.lock();
+        let room = |state: &State, engine: &str| {
+            state.free(engine, class) > 0 || state.waiting(engine, class) < state.limits.waiting
+        };
+        let stays = stays && engines.first().is_some_and(|first| room(&state, first));
+        if stays {
+            engines.truncate(1);
+        }
         let home = engines
             .iter()
             .find(|engine| state.free(engine, class) > 0)
