@@ -309,7 +309,11 @@ impl Ticket {
         if gone.is_empty() && new.is_empty() {
             return;
         }
-        // Its own may all have gone, so it's offered them itself, before those go.
+        // Its own may all have gone, as another heard, so it takes the new ones itself.
+        if let Some(waiter) = state.waiters.get_mut(&self.turn.number) {
+            waiter.engines.extend(new.iter().cloned());
+        }
+        // Before those go, so a request that had only them is offered the new ones too.
         state.offer(&had, &new);
         // An engine that went serves none of those waiting, whoever hears of it first.
         for waiter in state.waiters.values_mut() {

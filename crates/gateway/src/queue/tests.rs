@@ -303,3 +303,17 @@ async fn an_engine_that_went_serves_no_one_waiting_whoever_hears_of_it_first() {
         "a went, so its slot serves no one"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_whose_engines_went_while_it_slept_takes_them_again_once_back() {
+    let queue = queue(1, 0, 8);
+    let on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut slept = join(&queue, Interactive, &["a"]);
+    let heard = join(&queue, Interactive, &["a"]);
+    heard.serve(&[]);
+    drop(heard);
+    drop(on_a);
+    // It hears only once a is back.
+    slept.serve(&["a"]);
+    assert_eq!(slept.try_slot().expect("a is ready and free").engine(), "a");
+}
