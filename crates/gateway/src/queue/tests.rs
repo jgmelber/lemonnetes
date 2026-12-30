@@ -288,3 +288,18 @@ async fn requests_that_join_wait_leave_and_run_at_once_all_end_and_no_engine_run
     assert!(state.running.is_empty(), "{:?}", state.running);
     assert!(state.waiters.is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_went_serves_no_one_waiting_whoever_hears_of_it_first() {
+    let queue = queue(1, 0, 8);
+    let on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let _on_b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let mut person = join(&queue, Interactive, &["a", "b"]);
+    let agent = join(&queue, Agent, &["a", "b"]);
+    agent.serve(&["b"]);
+    drop(on_a);
+    assert!(
+        person.try_slot().is_none(),
+        "a went, so its slot serves no one"
+    );
+}

@@ -284,7 +284,7 @@ impl Ticket {
     }
 
     /// Lets exactly `engines` serve the request, those it had already in the order it had them,
-    /// unless it stays on its own. The new ones serve those waiting with it too, so whichever
+    /// unless it stays on its own; those of its engines that went serve no one waiting. The new ones serve those waiting with it too, so whichever
     /// hears of an engine first doesn't take it from one served before it.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
@@ -295,20 +295,29 @@ impl Ticket {
             return;
         }
         let had = waiter.engines.clone();
-        waiter.engines.retain(|e| engines.contains(&e.as_str()));
+        let gone: Vec<String> = had
+            .iter()
+            .filter(|e| !engines.contains(&e.as_str()))
+            .cloned()
+            .collect();
         let new: Vec<String> = engines
             .iter()
             .filter(|engine| !had.iter().any(|e| e == *engine))
             .map(|engine| (*engine).to_owned())
             .collect();
         // Each change to the cluster wakes every waiting request, few of them with news.
-        if new.is_empty() {
+        if gone.is_empty() && new.is_empty() {
             return;
         }
-        // Its own may all have gone, so it's offered them itself.
-        waiter.engines.extend(new.iter().cloned());
+        // Its own may all have gone, so it's offered them itself, before those go.
         state.offer(&had, &new);
-        state.grant(&self.queue, Instant::now());
+        // An engine that went serves none of those waiting, whoever hears of it first.
+        for waiter in state.waiters.values_mut() {
+            waiter.engines.retain(|e| !gone.contains(e));
+        }
+        if !new.is_empty() {
+            state.grant(&self.queue, Instant::now());
+        }
     }
 }
 
