@@ -276,6 +276,9 @@ impl Gateway {
     ) -> Waited {
         loop {
             let ready = self.control.ready_now(key, model).unwrap_or_default();
+            let names: Vec<&str> = ready.iter().map(|c| c.deployment.as_str()).collect();
+            // First, so its engine's replacement goes to whoever waited longest.
+            ticket.serve(&names);
             if !ready.iter().any(|c| c.deployment == ticket.home()) {
                 // Another engine may have given it a slot meanwhile.
                 return ticket
@@ -283,8 +286,6 @@ impl Gateway {
                     .filter(|slot| ready.iter().any(|c| c.deployment == slot.engine()))
                     .map_or(Waited::Gone, Waited::Slot);
             }
-            let ready: Vec<&str> = ready.iter().map(|c| c.deployment.as_str()).collect();
-            ticket.serve(&ready);
             tokio::select! {
                 slot = tokio::time::timeout_at(until, ticket.slot()) => {
                     let Ok(Some(slot)) = slot else {

@@ -803,3 +803,49 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
         );
     }
 }
+
+#[tokio::test]
+async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hears_its_old_one_went()
+{
+    let (mut world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let on_old = || vec![ENGINES[0].to_owned()];
+    let _running = gateway
+        .queue
+        .join(Class::Interactive, on_old(), None, false)
+        .unwrap()
+        .try_slot()
+        .unwrap();
+    // A person's request, and an agent's that came after.
+    let mut person = gateway
+        .queue
+        .join(Class::Interactive, on_old(), None, false)
+        .unwrap();
+    let mut agent = gateway
+        .queue
+        .join(Class::Agent, on_old(), None, false)
+        .unwrap();
+    upgrade(&mut world, &engine);
+    let model = Name::new("Qwen3-0.6B").unwrap();
+    let until = Instant::now() + SLOT_WAIT;
+    let heard = gateway
+        .slot(
+            &KeyHash::of(KEY),
+            &model,
+            &mut agent,
+            until,
+            world.control.updates(),
+        )
+        .await;
+    assert!(
+        matches!(heard, Waited::Gone),
+        "the agent waited on the engine that went"
+    );
+    let slot = person
+        .try_slot()
+        .expect("the person's request, served first, gets the replacement");
+    assert_eq!(slot.engine(), "engine-finance-2");
+}
