@@ -275,10 +275,18 @@ impl Gateway {
         mut changes: watch::Receiver<u64>,
     ) -> Waited {
         loop {
-            let ready = self.control.ready_now(key, model).unwrap_or_default();
-            let names: Vec<&str> = ready.iter().map(|c| c.deployment.as_str()).collect();
-            // First, so its engine's replacement goes to whoever waited longest.
-            ticket.serve(&names);
+            let read = self.control.ready_now(key, model);
+            // First, so its engine's replacement goes to whoever waited longest; but not for a
+            // refusal of this key alone, as for its closed key, which says nothing of the engines.
+            if let Ok(ready) = &read {
+                ticket.serve(
+                    &ready
+                        .iter()
+                        .map(|c| c.deployment.as_str())
+                        .collect::<Vec<_>>(),
+                );
+            }
+            let ready = read.unwrap_or_default();
             if !ready.iter().any(|c| c.deployment == ticket.home()) {
                 // Another engine may have given it a slot meanwhile.
                 return ticket

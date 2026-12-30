@@ -849,3 +849,53 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
         .expect("the person's request, served first, gets the replacement");
     assert_eq!(slot.engine(), "engine-finance-2");
 }
+
+#[tokio::test]
+async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() {
+    let (mut world, _engine) = World::alice();
+    put(
+        &mut world.sessions,
+        session(&objects(0).0, OTHER_KEY, "finance"),
+    );
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let on = || vec![ENGINES[0].to_owned()];
+    let running = gateway
+        .queue
+        .join(Class::Interactive, on(), None, false)
+        .unwrap()
+        .try_slot()
+        .unwrap();
+    let mut closed = gateway
+        .queue
+        .join(Class::Interactive, on(), None, false)
+        .unwrap();
+    let mut other = gateway
+        .queue
+        .join(Class::Interactive, on(), None, false)
+        .unwrap();
+    world
+        .sessions
+        .apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+    let model = Name::new("Qwen3-0.6B").unwrap();
+    let until = Instant::now() + SLOT_WAIT;
+    let heard = gateway
+        .slot(
+            &KeyHash::of(KEY),
+            &model,
+            &mut closed,
+            until,
+            world.control.updates(),
+        )
+        .await;
+    assert!(matches!(heard, Waited::Gone), "its key no longer holds");
+    // Refused as it reads its engines again, it leaves the queue.
+    drop(closed);
+    drop(running);
+    let slot = other
+        .try_slot()
+        .expect("the engine is still ready for the other key");
+    assert_eq!(slot.engine(), ENGINES[0]);
+}
