@@ -284,14 +284,15 @@ impl Ticket {
     }
 
     /// Lets exactly `engines` serve the request, those it had already in the order it had them,
-    /// unless it stays on its own; those of its engines that went serve no one waiting. The new ones serve those waiting with it too, so whichever
-    /// hears of an engine first doesn't take it from one served before it.
+    /// unless it stays on its own while that stands; those of its engines that went serve no one
+    /// waiting. The new ones serve those waiting with it too, so whichever hears of an engine first
+    /// doesn't take it from one served before it.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
-        let Some(waiter) = state.waiters.get_mut(&self.turn.number) else {
+        let Some(waiter) = state.waiters.get(&self.turn.number) else {
             return;
         };
-        if waiter.stays {
+        if waiter.stays && waiter.engines.iter().all(|e| engines.contains(&e.as_str())) {
             return;
         }
         let had = waiter.engines.clone();
@@ -313,13 +314,22 @@ impl Ticket {
         if let Some(waiter) = state.waiters.get_mut(&self.turn.number) {
             waiter.engines.extend(new.iter().cloned());
         }
+        // A prompt's cache goes with its engine, so those that stayed on one that went take any.
+        let mut freed = false;
+        for waiter in state.waiters.values_mut() {
+            if waiter.stays && waiter.engines.iter().any(|e| gone.contains(e)) {
+                waiter.stays = false;
+                waiter.engines = engines.iter().map(|e| (*e).to_owned()).collect();
+                freed = true;
+            }
+        }
         // Before those go, so a request that had only them is offered the new ones too.
         state.offer(&had, &new);
         // An engine that went serves none of those waiting, whoever hears of it first.
         for waiter in state.waiters.values_mut() {
             waiter.engines.retain(|e| !gone.contains(e));
         }
-        if !new.is_empty() {
+        if freed || !new.is_empty() {
             state.grant(&self.queue, Instant::now());
         }
     }

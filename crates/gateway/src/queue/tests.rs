@@ -226,8 +226,8 @@ async fn a_change_to_the_cluster_that_brings_a_request_no_engine_costs_it_no_pas
 
 #[tokio::test(start_paused = true)]
 async fn an_engine_that_became_ready_goes_to_the_first_served_whoever_hears_of_it_first() {
-    // Engine b joins a, or replaces it.
-    for ready in [&["a", "b"][..], &["b"]] {
+    // Engine b joins a, or replaces it, and with it the cached prompt that kept one there.
+    for (ready, replaced) in [(&["a", "b"][..], false), (&["b"], true)] {
         let queue = queue(1, 0, 8);
         let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
         let mut stays = queue.join(Interactive, on(&["a"]), None, true).unwrap();
@@ -235,8 +235,8 @@ async fn an_engine_that_became_ready_goes_to_the_first_served_whoever_hears_of_i
         let mut agent = join(&queue, Agent, &["a"]);
         agent.serve(ready);
         assert!(agent.try_slot().is_none(), "{ready:?}");
-        assert!(stays.try_slot().is_none(), "its prompt is cached on a");
-        assert_eq!(person.try_slot().unwrap().engine(), "b", "{ready:?}");
+        let first = if replaced { &mut stays } else { &mut person };
+        assert_eq!(first.try_slot().unwrap().engine(), "b", "{ready:?}");
     }
     let queue = queue(1, 0, 8);
     let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
@@ -316,4 +316,32 @@ async fn a_request_whose_engines_went_while_it_slept_takes_them_again_once_back(
     // It hears only once a is back.
     slept.serve(&["a"]);
     assert_eq!(slept.try_slot().expect("a is ready and free").engine(), "a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_stays_is_served_though_its_engine_went_and_came_back_while_it_slept() {
+    let queue = queue(1, 0, 8);
+    let on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let _on_b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let mut slept = queue.join(Interactive, on(&["a"]), None, true).unwrap();
+    let heard = join(&queue, Interactive, &["a", "b"]);
+    heard.serve(&["b"]);
+    drop(heard);
+    drop(on_a);
+    slept.serve(&["a", "b"]);
+    assert_eq!(slept.try_slot().expect("a is ready and free").engine(), "a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_stays_gets_its_engines_replacement_before_an_agent_that_hears_first() {
+    for agent_stays in [false, true] {
+        let queue = queue(1, 0, 8);
+        let _on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+        let mut person = queue.join(Interactive, on(&["a"]), None, true).unwrap();
+        let mut agent = queue.join(Agent, on(&["a"]), None, agent_stays).unwrap();
+        agent.serve(&["b"]);
+        assert!(agent.try_slot().is_none(), "agent stays: {agent_stays}");
+        let slot = person.try_slot().expect("it's served first");
+        assert_eq!(slot.engine(), "b", "agent stays: {agent_stays}");
+    }
 }
