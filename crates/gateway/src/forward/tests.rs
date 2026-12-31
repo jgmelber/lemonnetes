@@ -813,6 +813,37 @@ async fn a_request_moves_to_an_engine_that_wasnt_ready_when_it_opened() {
 }
 
 #[tokio::test]
+async fn a_request_its_own_engine_fails_moves_to_one_that_got_ready_while_it_waited() {
+    let (mut world, engines) = World::hosts(2);
+    let first = objects(0).3;
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(first.clone()));
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let taken = |engine: &str| {
+        let ticket = gateway
+            .queue
+            .join(Class::Interactive, vec![engine.to_owned()], None, false, None);
+        ticket.unwrap().try_slot().unwrap()
+    };
+    let (busy, busy_first) = (taken("engine-finance-1"), taken("engine-finance"));
+    let call = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance-1").await;
+    put(&mut world.deployments, first.clone());
+    world
+        .control
+        .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(first)));
+    drop(busy);
+    let sent = engines[1].take().await;
+    drop(busy_first);
+    drop(sent);
+    answered(call, engines[0].take().await).await;
+}
+
+#[tokio::test]
 async fn an_engine_lost_after_its_answer_began_is_passed_over() {
     let lost = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"type\":\"backend_error\"}}\n\ndata: [DONE]\n\n";
     let (world, engines) = World::hosts(2);
