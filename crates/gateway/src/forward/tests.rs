@@ -844,6 +844,49 @@ async fn a_request_its_own_engine_fails_moves_to_one_that_got_ready_while_it_wai
 }
 
 #[tokio::test]
+async fn an_engine_lost_in_its_json_answer_is_passed_over_before_its_slot_goes_to_the_next() {
+    let error = r#"{"error": {"message": "m", "type": "backend_error"}}"#;
+    let (world, engines) = World::hosts(3);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let third = gateway.queue.join(
+        Class::Interactive,
+        vec!["engine-finance-2".to_owned()],
+        None,
+        false,
+        None,
+    );
+    let busy = third.unwrap().try_slot().unwrap();
+    let (call, first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    drop(first);
+    let moved_to = &engines[1 - on];
+    let second = moved_to.take().await;
+    let next = tokio::spawn(gateway.clone().handle(post(CHATS, OTHER_KEY, CHAT)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while gateway
+            .queue
+            .loads()
+            .values()
+            .map(|(_, waiting)| waiting)
+            .sum::<usize>()
+            < 1
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the next request waited");
+    second.answer(500, "application/json", error).await;
+    call.await.unwrap().unwrap();
+    let back = tokio::time::timeout(Duration::from_millis(500), moved_to.take()).await;
+    assert!(back.is_err(), "the next request went to the engine that was just lost");
+    drop(busy);
+    answered(next, engines[2].take().await).await;
+}
+
+#[tokio::test]
 async fn a_request_whose_answer_began_isnt_sent_again_when_its_engine_dies() {
     let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
     let (world, engines) = World::hosts(2);

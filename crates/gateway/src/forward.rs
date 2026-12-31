@@ -346,13 +346,14 @@ impl Gateway {
                     ));
                 }
             };
-            drop(slot);
-            // Nothing is sent yet, so an answer whose request no longer passes is withheld.
+            // Before its slot goes to the next request, which would otherwise take a lost engine.
             if lost {
                 self.queue.failed(&engine.deployment);
             } else if succeeded {
                 self.queue.answered(&engine.deployment);
             }
+            drop(slot);
+            // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
                 guard.complete(Answer::Held)?;
             }
