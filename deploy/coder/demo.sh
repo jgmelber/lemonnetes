@@ -179,7 +179,7 @@ live_key() {
   if [ -n "$issuer" ]; then
     old=$(jq -b -r .data.key <<< "$secret" | base64 -d | sha256sum | cut -d' ' -f1) || exit 2
     session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
-      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name') || exit 2
+      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expirationTime | fromdateiso8601) > now) | .metadata.name') || exit 2
   fi
 }
 
@@ -195,7 +195,7 @@ if [ -n "$sign_ins" ]; then
 fi
 (umask 077 && mkdir -p .demo/bin)
 
-# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the README's Try it downloads.
+# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the Quickstart's install downloads.
 chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
 image=()
 l8s=l8s
@@ -216,7 +216,7 @@ if [ -n "$build_from_source" ]; then
   l8s=.demo/bin/l8s
 elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
   [ -x ./l8s ] || [ -x ./l8s.exe ] ||
-    { echo "Download the l8s CLI into this folder or onto PATH, as the README's Try it does, or pass --build to build it" >&2; exit 2; }
+    { echo "Download the l8s CLI into this folder or onto PATH, as the Quickstart's install does, or pass --build to build it" >&2; exit 2; }
   l8s=./l8s
 fi
 [ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")
@@ -414,7 +414,7 @@ if [ "$agent" != connected ]; then
   exit 1
 fi
 
-echo "== demo's agent's answer through the gateway, and what the workspace reaches"
+echo "== demo's agents' answers through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
 echo "== The template's managed settings and the image's shell startup files in demo, each read-only"
 "$coder" ssh demo -- sh -s "$gateway_url" <<'EOF'
@@ -429,8 +429,11 @@ settings=/etc/claude-code/managed-settings.d
 grep -qF "\"$1\"" "$settings/gateway.json" || { echo "demo: gateway.json doesn't pin $1" >&2; exit 1; }
 grep -qF "\"$1/mcp\"" /etc/claude-code/managed-mcp.json || { echo "demo: managed-mcp.json lacks $1/mcp" >&2; exit 1; }
 [ -f "$settings/ask.json" ] || [ -f "$settings/agentic.json" ] || { echo "demo: no mode's rules in $settings" >&2; exit 1; }
+grep -qF "base_url = \"$1/v1\"" /etc/codex/requirements.toml || { echo "demo: Codex's requirements.toml doesn't pin $1/v1" >&2; exit 1; }
+grep -qF "url = \"$1/mcp\"" /etc/codex/requirements.toml || { echo "demo: Codex's requirements.toml doesn't allow $1/mcp" >&2; exit 1; }
 refused touch "$settings/added.json"
 refused touch /etc/claude-code/managed-mcp.json
+refused touch /etc/codex/requirements.toml
 for file in .bash_profile .profile .bashrc .bash_logout; do
   cmp -s ~/"$file" "/etc/skel/$file" || { echo "demo: ~/$file isn't the image's" >&2; exit 1; }
   refused mv ~/"$file" ~/"$file.moved"

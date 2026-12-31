@@ -194,11 +194,7 @@ impl Queue {
 
     /// For each of `engines`, the slots a request of `class` may take now, and the places it may
     /// take, running or waiting.
-    pub fn room<'a>(
-        &self,
-        engines: impl Iterator<Item = &'a str>,
-        class: Class,
-    ) -> HashMap<&'a str, (usize, usize)> {
+    pub fn room<'a>(&self, engines: impl Iterator<Item = &'a str>, class: Class) -> HashMap<&'a str, (usize, usize)> {
         let state = self.0.lock();
         engines
             .map(|engine| {
@@ -229,9 +225,7 @@ impl Queue {
         let now = Instant::now();
         let mut state = self.0.lock();
         let failures = state.suspects.get(engine).map_or(0, |s| s.failures);
-        let passed = SUSPECT_FIRST
-            .saturating_mul(1 << failures.min(8))
-            .min(SUSPECT_MOST);
+        let passed = SUSPECT_FIRST.saturating_mul(1 << failures.min(8)).min(SUSPECT_MOST);
         let until = now + passed;
         // An engine that's gone leaves nothing behind for long.
         state.suspects.retain(|_, s| now < s.until + SUSPECT_MOST);
@@ -363,11 +357,7 @@ impl Ticket {
             return;
         }
         let had = waiter.engines.clone();
-        let gone: Vec<String> = had
-            .iter()
-            .filter(|e| !engines.contains(&e.as_str()))
-            .cloned()
-            .collect();
+        let gone: Vec<String> = had.iter().filter(|e| !engines.contains(&e.as_str())).cloned().collect();
         let new: Vec<String> = engines
             .iter()
             .filter(|engine| !had.iter().any(|e| e == *engine))
@@ -395,9 +385,7 @@ impl Ticket {
         // An engine that went serves none of those waiting, whoever hears of it first.
         for waiter in state.waiters.values_mut() {
             let failed = waiter.failed.as_ref();
-            waiter
-                .engines
-                .retain(|e| !gone.contains(e) && Some(e) != failed);
+            waiter.engines.retain(|e| !gone.contains(e) && Some(e) != failed);
         }
         if freed || !new.is_empty() {
             state.grant(&self.queue, Instant::now());

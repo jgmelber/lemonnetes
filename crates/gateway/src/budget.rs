@@ -12,6 +12,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
+use crate::fields::Namespaced;
 use crate::refusal::Refusal;
 use crate::{BoxError, Gateway, Infallible};
 
@@ -50,6 +51,36 @@ pub(crate) fn shrunk(mut budget: Budget, size: usize) -> Budget {
     budget
 }
 
+/// `budget` shrunk to `held`, then grown by what `namespaced`'s flat names add to the body sent, and
+/// a further hold on its names' bytes, which stay as long as the answer.
+pub(crate) fn fitted(budget: &mut Budget, held: usize, namespaced: &Namespaced) -> Result<Option<Budget>, Refusal> {
+    let more = |permit: &OwnedSemaphorePermit, bytes: usize| {
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        Arc::clone(permit.semaphore())
+            .try_acquire_many_owned(bytes)
+            .map_err(|_| {
+                Refusal::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "gateway_busy",
+                    "the gateway is holding too much for other requests; try again shortly",
+                )
+            })
+    };
+    for permit in [&mut budget.0, &mut budget.1] {
+        drop(permit.split(permit.num_permits().saturating_sub(held)));
+        let short = held.saturating_sub(permit.num_permits());
+        if short > 0 && !namespaced.is_empty() {
+            permit.merge(more(permit, short)?);
+        }
+    }
+    // From the person's share and the gateway's alike, until the answer ends.
+    let names = namespaced.bytes();
+    if names == 0 {
+        return Ok(None);
+    }
+    Ok(Some((more(&budget.0, names)?, more(&budget.1, names)?)))
+}
+
 /// `body` as it goes on, holding `held`, its budget, until it's sent and dropped.
 pub(crate) fn holding<H>(body: Bytes, held: H) -> BoxBody<Bytes, Infallible>
 where
@@ -80,12 +111,7 @@ impl Gateway {
             .ok()
     }
 
-    pub(crate) async fn read<B>(
-        &self,
-        user: &str,
-        request: Request<B>,
-        max: usize,
-    ) -> Result<Received, Refusal>
+    pub(crate) async fn read<B>(&self, user: &str, request: Request<B>, max: usize) -> Result<Received, Refusal>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -132,12 +158,11 @@ impl Gateway {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(user_busy)?;
-        let share =
-            tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(user_busy)?;
+        let share = tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(user_busy)?;
         let budget = tokio::time::timeout_at(
             deadline,
             self.body_budget
@@ -156,19 +181,16 @@ impl Gateway {
         })?;
         let accept = request.headers().get(ACCEPT).cloned();
         let content_type = request.headers().get(CONTENT_TYPE).cloned();
-        let collected = tokio::time::timeout(
-            BODY_TIMEOUT,
-            Limited::new(request.into_body(), max).collect(),
-        )
-        .await
-        .map_err(|_| {
-            Refusal::new(
-                StatusCode::REQUEST_TIMEOUT,
-                "body_timeout",
-                "the request body didn't arrive in time",
-            )
-        })?
-        .map_err(|_| too_large())?;
+        let collected = tokio::time::timeout(BODY_TIMEOUT, Limited::new(request.into_body(), max).collect())
+            .await
+            .map_err(|_| {
+                Refusal::new(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "body_timeout",
+                    "the request body didn't arrive in time",
+                )
+            })?
+            .map_err(|_| too_large())?;
         drop(reading);
         Ok(Received {
             accept,

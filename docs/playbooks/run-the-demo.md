@@ -43,7 +43,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
 3. Turn on the code runner: install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1, then turn tools on for keys with no tags, such as alice's:
 
    ```bash
-   helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set tools.enabled=true
+   helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values --set tools.enabled=true
    ```
 
 4. Turn on the docs fetcher with its example's sites, from [Give keys shared tools](shared-tools.md#turn-tools-on) step 4.
@@ -69,7 +69,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    ```
 
    The chat shows its call, `l8s_docs-fetch_fetch`, then streams an answer from the page.
-3. **Claude Code at work:** in the workspace's **Terminal**, not its **Claude Code** button ([why](agents-with-coder.md#open-claude-code)), run:
+3. **Claude Code at work:** in the workspace's **Terminal**, not its **Claude Code** button ([why](agents-with-coder.md#open-codex-or-claude-code)), run:
 
    ```bash
    cd lemonnetes
@@ -137,7 +137,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    git log -p HEAD..my-change
    ```
 
-   Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+   Open the pull request as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks: credit the agent, and show what you ran.
 
 ### The coding task
 

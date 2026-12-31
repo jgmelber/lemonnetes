@@ -58,11 +58,7 @@ impl<'de> Visitor<'de> for Read {
     }
 
     fn visit_bool<E>(self, on: bool) -> Result<Flag, E> {
-        Ok(if self.top {
-            Flag::Switch(on)
-        } else {
-            self.other()
-        })
+        Ok(if self.top { Flag::Switch(on) } else { self.other() })
     }
 
     fn visit_str<E>(self, text: &str) -> Result<Flag, E> {
@@ -126,27 +122,13 @@ impl<'de> serde::de::DeserializeSeed<'de> for Read {
 /// moved has a body this gave for another engine. A reasoning
 /// effort that picks the mode also sets `enable_thinking`, as llama-server turns thinking off for
 /// an effort but never on.
-pub fn for_engine(
-    route: Route,
-    body: &[u8],
-    engine_model: &str,
-    switch: Option<&ThinkingSwitch>,
-) -> Option<Vec<u8>> {
+pub fn for_engine(route: Route, body: &[u8], engine_model: &str, switch: Option<&ThinkingSwitch>) -> Option<Vec<u8>> {
     // The gateway adds fields of its own to a body that may already hold the most.
-    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS * 2 }>>(body)
-    else {
+    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS * 2 }>>(body) else {
         return None;
     };
-    let raw = |name: &str| {
-        fields
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.get())
-    };
-    let mut set = vec![(
-        "model",
-        Some(Value::String(engine_model.to_owned()).to_string()),
-    )];
+    let raw = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value.get());
+    let mut set = vec![("model", Some(Value::String(engine_model.to_owned()).to_string()))];
     if let Some(switch) = switch {
         let effort = match route {
             Route::ChatCompletions => {
@@ -166,17 +148,14 @@ pub fn for_engine(
         // Lemonade v2026.52.0 turns a chat request's thinking off for its own enable_thinking,
         // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
         // none or off, over the template switch (server-common.cpp).
-        let flag =
-            |name: &str| raw(name).and_then(|value| serde_json::from_str::<Flag>(value).ok());
+        let flag = |name: &str| raw(name).and_then(|value| serde_json::from_str::<Flag>(value).ok());
         let lemonade_off = route == Route::ChatCompletions
             && match (flag("enable_thinking"), flag("thinking")) {
                 (Some(Flag::Switch(on)), _) | (None, Some(Flag::Switch(on))) => !on,
                 (None, Some(Flag::Object { disabled })) => disabled,
                 _ => false,
             };
-        let effort_off = effort
-            .as_deref()
-            .is_some_and(|effort| matches!(effort, "none" | "off"));
+        let effort_off = effort.as_deref().is_some_and(|effort| matches!(effort, "none" | "off"));
         let from_effort = effort.map(|effort| effort != "minimal");
         let on = if lemonade_off || effort_off {
             Some(false)
@@ -185,10 +164,7 @@ pub fn for_engine(
         };
         if let Some(on) = on {
             if asked.is_none() {
-                set.push((
-                    "chat_template_kwargs",
-                    Some(format!(r#"{{"enable_thinking":{on}}}"#)),
-                ));
+                set.push(("chat_template_kwargs", Some(format!(r#"{{"enable_thinking":{on}}}"#))));
             }
             let sampling = if on { &switch.on } else { &switch.off };
             set.extend(

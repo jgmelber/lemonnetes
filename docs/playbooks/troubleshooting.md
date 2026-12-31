@@ -45,7 +45,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 `l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, upgrade for a new one:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
@@ -59,7 +59,7 @@ The certificate reaches only pods made after `l8s connect`, in containers that d
 The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this. **Fix:** upgrade, then, if the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5):
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 ### The pod stays Pending
@@ -70,6 +70,8 @@ helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes -
 kubectl -n kube-system get pods
 kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 ```
+
+`Insufficient memory`, while `kubectl -n lemonade describe pod` shows a Lemonade pod with `PodResizePending` and reason `Deferred`, means a resize of Lemonade's memory waits, and Kubernetes counts it as taken. Control takes such a resize back, unless it was down then. Run `kubectl -n lemonade delete pod <that pod>`; its Deployment makes it again at the memory it starts with.
 
 ### An install, upgrade, or rollback fails on a hook
 
@@ -93,14 +95,14 @@ Good to know:
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
-A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
+A chart before 0.1.0-alpha.1 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
 ### `helm install --wait` fails with "PVC is not Bound", or times out on the models' volume or a ModelDeployment
 
-With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+With several hosts, Helm 3, or a chart before 0.1.0-alpha.1, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 ### `helm install` or `helm upgrade` stops with "chart requires kubeVersion"

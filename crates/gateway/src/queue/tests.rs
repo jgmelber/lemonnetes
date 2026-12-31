@@ -112,11 +112,7 @@ async fn a_full_class_is_refused_while_another_still_waits() {
     let _slot = join(&queue, Agent, &["a"]).try_slot().unwrap();
     let _agents = [join(&queue, Agent, &["a"]), join(&queue, Agent, &["a"])];
     assert!(queue.join(Agent, on(&["a"]), None, false, None).is_none());
-    assert!(
-        queue
-            .join(Interactive, on(&["a"]), None, false, None)
-            .is_some()
-    );
+    assert!(queue.join(Interactive, on(&["a"]), None, false, None).is_some());
     let spilled = join(&queue, Agent, &["a", "b"]);
     assert_eq!(spilled.home(), "b", "another engine still has a slot");
 }
@@ -206,9 +202,7 @@ async fn a_failed_engine_is_forgotten_a_while_after_its_back() {
 async fn a_moved_request_isnt_given_the_engine_that_failed_it_when_others_hear_of_it() {
     let queue = queue(1, 0, 8);
     let _b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
-    let mut moved = queue
-        .join(Interactive, on(&["b"]), None, false, Some("a"))
-        .unwrap();
+    let mut moved = queue.join(Interactive, on(&["b"]), None, false, Some("a")).unwrap();
     let mut next = join(&queue, Interactive, &["b", "a"]);
     assert!(moved.try_slot().is_none());
     assert_eq!(next.try_slot().unwrap().engine(), "a");
@@ -234,19 +228,14 @@ async fn room_counts_the_slots_and_places_a_class_may_take() {
     assert_eq!(queue.loads(), BTreeMap::from([("a".to_owned(), (1, 1))]));
     let room = |class| queue.room(["a", "b"].into_iter(), class);
     assert_eq!(room(Agent), HashMap::from([("a", (0, 3)), ("b", (1, 5))]));
-    assert_eq!(
-        room(Interactive),
-        HashMap::from([("a", (1, 5)), ("b", (2, 6))])
-    );
+    assert_eq!(room(Interactive), HashMap::from([("a", (1, 5)), ("b", (2, 6))]));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_request_that_stays_on_its_engine_takes_no_other_that_became_ready() {
     let queue = queue(1, 0, 8);
     let slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
-    let mut stays = queue
-        .join(Interactive, on(&["a"]), None, true, None)
-        .unwrap();
+    let mut stays = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
     stays.serve(&["a", "b"]);
     assert!(stays.try_slot().is_none());
     drop(slot);
@@ -263,9 +252,7 @@ async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
     tokio::time::advance(AGING * 2).await;
     let mut person = join(&queue, Interactive, &["a"]);
     drop(people.pop());
-    let agents = agent
-        .try_slot()
-        .expect("it came first, and is as urgent now");
+    let agents = agent.try_slot().expect("it came first, and is as urgent now");
     assert!(person.try_slot().is_none());
     // One agent and one person run; the person's slot is the kept one.
     let mut second = join(&queue, Agent, &["a"]);
@@ -281,9 +268,7 @@ async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
 async fn a_change_to_the_cluster_that_brings_a_request_no_engine_costs_it_no_pass_of_the_queue() {
     let queue = queue(1, 0, 2000);
     let _slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
-    let waiting: Vec<_> = (0..2000)
-        .map(|_| join(&queue, Interactive, &["a"]))
-        .collect();
+    let waiting: Vec<_> = (0..2000).map(|_| join(&queue, Interactive, &["a"])).collect();
     let started = std::time::Instant::now();
     for ticket in &waiting {
         ticket.serve(&["a"]);
@@ -299,9 +284,7 @@ async fn an_engine_that_became_ready_goes_to_the_first_served_whoever_hears_of_i
     for (ready, replaced) in [(&["a", "b"][..], false), (&["b"], true)] {
         let queue = queue(1, 0, 8);
         let _a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
-        let mut stays = queue
-            .join(Interactive, on(&["a"]), None, true, None)
-            .unwrap();
+        let mut stays = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
         let mut person = join(&queue, Interactive, &["a"]);
         let mut agent = join(&queue, Agent, &["a"]);
         agent.serve(ready);
@@ -369,10 +352,7 @@ async fn an_engine_that_went_serves_no_one_waiting_whoever_hears_of_it_first() {
     let agent = join(&queue, Agent, &["a", "b"]);
     agent.serve(&["b"]);
     drop(on_a);
-    assert!(
-        person.try_slot().is_none(),
-        "a went, so its slot serves no one"
-    );
+    assert!(person.try_slot().is_none(), "a went, so its slot serves no one");
 }
 
 #[tokio::test(start_paused = true)]
@@ -394,9 +374,7 @@ async fn a_request_that_stays_is_served_though_its_engine_went_and_came_back_whi
     let queue = queue(1, 0, 8);
     let on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
     let _on_b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
-    let mut slept = queue
-        .join(Interactive, on(&["a"]), None, true, None)
-        .unwrap();
+    let mut slept = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
     let heard = join(&queue, Interactive, &["a", "b"]);
     heard.serve(&["b"]);
     drop(heard);
@@ -410,12 +388,8 @@ async fn a_request_that_stays_gets_its_engines_replacement_before_an_agent_that_
     for agent_stays in [false, true] {
         let queue = queue(1, 0, 8);
         let _on_a = join(&queue, Interactive, &["a"]).try_slot().unwrap();
-        let mut person = queue
-            .join(Interactive, on(&["a"]), None, true, None)
-            .unwrap();
-        let mut agent = queue
-            .join(Agent, on(&["a"]), None, agent_stays, None)
-            .unwrap();
+        let mut person = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
+        let mut agent = queue.join(Agent, on(&["a"]), None, agent_stays, None).unwrap();
         agent.serve(&["b"]);
         assert!(agent.try_slot().is_none(), "agent stays: {agent_stays}");
         let slot = person.try_slot().expect("it's served first");
@@ -428,9 +402,7 @@ async fn a_moved_request_isnt_given_the_engine_that_failed_it_as_its_new_one_goe
     let queue = queue(1, 0, 8);
     let _b = join(&queue, Interactive, &["b"]).try_slot().unwrap();
     for stays in [false, true] {
-        let mut moved = queue
-            .join(Interactive, on(&["b"]), None, stays, Some("a"))
-            .unwrap();
+        let mut moved = queue.join(Interactive, on(&["b"]), None, stays, Some("a")).unwrap();
         let mut heard = join(&queue, Interactive, &["b"]);
         heard.serve(&["a"]);
         assert!(moved.try_slot().is_none(), "stays: {stays}");
