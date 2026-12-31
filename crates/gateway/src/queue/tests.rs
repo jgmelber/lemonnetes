@@ -422,3 +422,25 @@ async fn a_request_left_only_a_passed_over_engine_as_another_goes_takes_its_free
     waiting.serve(&["a"]);
     assert_eq!(waiting.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("a"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_kept_on_its_cache_engine_goes_to_another_once_that_engine_fails() {
+    let queue = queue(1, 0, 8);
+    let lost = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let busy = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let mut cached = queue.join(Interactive, on(&["a", "b"]), None, true, None).unwrap();
+    queue.failed("a");
+    drop(lost);
+    assert!(cached.try_slot().is_none(), "it went back to the engine that failed");
+    drop(busy);
+    assert_eq!(cached.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("b"));
+
+    let alone = join(&queue, Interactive, &["c"]).try_slot().unwrap();
+    let mut only = queue.join(Interactive, on(&["c"]), None, true, None).unwrap();
+    queue.failed("c");
+    drop(alone);
+    assert!(
+        only.try_slot().is_some(),
+        "an engine no other can stand for still serves"
+    );
+}

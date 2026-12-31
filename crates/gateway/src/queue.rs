@@ -75,6 +75,8 @@ struct Waiter {
     engines: Vec<String>,
     /// Whether no other engine may, as its prompt is cached on this one.
     stays: bool,
+    /// The engines that may serve one that stays once its own fails.
+    others: Vec<String>,
     /// The engine that failed it, which never serves it again.
     failed: Option<String>,
     grant: oneshot::Sender<Slot>,
@@ -236,6 +238,13 @@ impl Queue {
                 until,
             },
         );
+        // A failed engine's cache is no reason to wait for it while another may serve.
+        for waiter in state.waiters.values_mut() {
+            if waiter.stays && waiter.engines.iter().any(|e| e == engine) {
+                waiter.stays = false;
+                waiter.engines.append(&mut waiter.others);
+            }
+        }
         // Requests may wait for it alone by now, so its slots are given out once it's back.
         let queue = self.clone();
         tokio::spawn(async move {
@@ -259,8 +268,9 @@ impl Queue {
 
     /// Joins the queue for a slot of any of `engines`, the preferred first, at `turn` if the
     /// request had one already, and never of `failed`; or `None` when none of them has a slot or a
-    /// place left. One that `stays` waits for the first alone while it has room, and is served by no
-    /// engine that gets ready later; once it has none, the others serve it as if it didn't stay.
+    /// place left. One that `stays` waits for the first alone while it has room and it hasn't failed,
+    /// and is served by no engine that gets ready later; otherwise the others serve it as if it didn't
+    /// stay.
     pub fn join(
         &self,
         class: Class,
@@ -275,9 +285,7 @@ impl Queue {
             state.free(engine, class) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
         let stays = stays && engines.first().is_some_and(|first| room(&state, first));
-        if stays {
-            engines.truncate(1);
-        }
+        let others = if stays { engines.split_off(1) } else { Vec::new() };
         let home = state
             .open(&engines, class, now)
             .or_else(|| {
@@ -301,6 +309,7 @@ impl Queue {
                 home: home.clone(),
                 engines,
                 stays,
+                others,
                 failed: failed.map(str::to_owned),
                 grant,
             },
@@ -376,6 +385,7 @@ impl Ticket {
             if waiter.stays && waiter.engines.iter().any(|e| gone.contains(e)) {
                 waiter.stays = false;
                 waiter.engines = engines.iter().map(|e| (*e).to_owned()).collect();
+                waiter.others.clear();
             }
         }
         // Before those go, so a request that had only them is offered the new ones too.
@@ -384,6 +394,7 @@ impl Ticket {
         for waiter in state.waiters.values_mut() {
             let failed = waiter.failed.as_ref();
             waiter.engines.retain(|e| !gone.contains(e) && Some(e) != failed);
+            waiter.others.retain(|e| !gone.contains(e));
         }
         // Even one that only went may leave a request a passed-over engine as all it has.
         state.grant(&self.queue, Instant::now());
