@@ -844,6 +844,23 @@ async fn a_request_its_own_engine_fails_moves_to_one_that_got_ready_while_it_wai
 }
 
 #[tokio::test]
+async fn a_request_whose_answer_began_isnt_sent_again_when_its_engine_dies() {
+    let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let (call, mut first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    first.socket.write_all(began.as_bytes()).await.unwrap();
+    let response = call.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(first);
+    let (given, cut) = read(response.into_body()).await;
+    let given = String::from_utf8_lossy(&given);
+    assert!(given.contains(r#""content":"4""#) && cut, "{given}");
+    let again = tokio::time::timeout(Duration::from_secs(1), engines[1 - on].take()).await;
+    assert!(again.is_err(), "it was sent again after its answer began");
+}
+
+#[tokio::test]
 async fn an_engine_lost_after_its_answer_began_is_passed_over() {
     let lost = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"type\":\"backend_error\"}}\n\ndata: [DONE]\n\n";
     let (world, engines) = World::hosts(2);
