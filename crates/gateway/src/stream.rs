@@ -191,6 +191,10 @@ where
             until = Instant::now() + silence;
         }
     }
+    // A body closed short of its end can still end cleanly, as one without a length does.
+    if whole && read.len() <= MAX_ANSWER && serde_json::from_slice::<serde::de::IgnoredAny>(&read).is_err() {
+        return None;
+    }
     let answer = if whole { Some(&read[..]) } else { first_data(&read) };
     if answer.and_then(fields::engine_error).is_some_and(|kind| lost(&kind)) {
         return None;

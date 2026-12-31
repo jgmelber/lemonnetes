@@ -476,6 +476,7 @@ async fn an_answer_begins_at_its_first_closed_event_or_once_its_json_is_whole() 
         ("Text/Event-Stream", 200, &[": ping\n\n"], true, false),
         ("application/json", 200, &["{\"a\":", "1}"], false, true),
         ("application/json", 200, &["{\"a\":"], true, false),
+        ("application/json", 200, &["{\"a\":"], false, false),
         ("Application/JSON; charset=utf-8", 200, &["{"], true, false),
         ("application/json", 500, &[lost], false, false),
         ("application/json", 400, &[refused], false, true),
