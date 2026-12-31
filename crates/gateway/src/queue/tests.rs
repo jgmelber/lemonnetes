@@ -409,3 +409,16 @@ async fn a_moved_request_isnt_given_the_engine_that_failed_it_as_its_new_one_goe
         assert_eq!(heard.try_slot().unwrap().engine(), "a", "stays: {stays}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_left_only_a_passed_over_engine_as_another_goes_takes_its_free_slot_at_once() {
+    let queue = queue(1, 0, 8);
+    let _busy = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    let lost = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    queue.failed("a");
+    drop(lost);
+    let mut waiting = join(&queue, Interactive, &["a", "b"]);
+    assert!(waiting.try_slot().is_none(), "it waits for b while a is passed over");
+    waiting.serve(&["a"]);
+    assert_eq!(waiting.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("a"));
+}

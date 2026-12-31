@@ -372,12 +372,10 @@ impl Ticket {
             waiter.engines.extend(new.iter().cloned());
         }
         // A prompt's cache goes with its engine, so those that stayed on one that went take any.
-        let mut freed = false;
         for waiter in state.waiters.values_mut() {
             if waiter.stays && waiter.engines.iter().any(|e| gone.contains(e)) {
                 waiter.stays = false;
                 waiter.engines = engines.iter().map(|e| (*e).to_owned()).collect();
-                freed = true;
             }
         }
         // Before those go, so a request that had only them is offered the new ones too.
@@ -387,9 +385,8 @@ impl Ticket {
             let failed = waiter.failed.as_ref();
             waiter.engines.retain(|e| !gone.contains(e) && Some(e) != failed);
         }
-        if freed || !new.is_empty() {
-            state.grant(&self.queue, Instant::now());
-        }
+        // Even one that only went may leave a request a passed-over engine as all it has.
+        state.grant(&self.queue, Instant::now());
     }
 }
 
